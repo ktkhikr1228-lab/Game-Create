@@ -34,9 +34,10 @@
 const REPO = 'ktkhikr1228-lab/Game-Create';
 const BRANCHES = ['claude/project-thread-tawm9z', 'main'];   // 作業中のブランチ、なければ main
 const INFO = {
-  'phaser-bronze-scene.html': ['青銅の剣の場面（Phaser版）', '町・川・岩殻虫・るつぼ。いま試してほしいもの', 1],
-  'phaser-sandbox.html': ['歩いて掘る（Phaser版）', '広い世界を歩いて掘る。ツルハシの硬さはデバッグで変えられる', 1],
-  'phaser-check.html': ['Phaserの動作確認', '最初に作った、Phaserが動くかだけの確認', 1],
+  'smelteria-v01-playtest.html': ['SMELTERIA v0.1（本番の最初の版）', '掘る → 石炭で焼く → るつぼで銅と錫を配合 → 青銅のツルハシ。いま遊んでほしいもの', 1],
+  'phaser-bronze-scene.html': ['青銅の剣の場面（Phaser版）', '町・川・岩殻虫・るつぼ。合金を作りたくなる瞬間を確かめた試作', 2],
+  'phaser-sandbox.html': ['歩いて掘る（Phaser版）', '広い世界を歩いて掘る。ツルハシの硬さはデバッグで変えられる', 2],
+  'phaser-check.html': ['Phaserの動作確認', '最初に作った、Phaserが動くかだけの確認', 2],
   'bronze-sword-scene.html': ['青銅の剣の場面（前の版）', 'Phaserに移す前の版', 2],
   'worldgen-sandbox.html': ['世界の生成（地図で見る）', '地域・地層・鉱石の並びを地図で見る', 2],
   'komorebi-caverns.html': ['木漏れ日の洞窟（初期の試作）', '', 2],
@@ -64,7 +65,7 @@ async function main() {
   let group = 0;
   for (const f of html) {
     const [title, desc, g] = INFO[f.name] || [f.name, '', 3];
-    if (g !== group) { group = g; const h = document.createElement('h2'); h.textContent = g === 1 ? 'Phaser版（いま試すもの）' : g === 2 ? '前の試作' : 'そのほか'; list.appendChild(h); }
+    if (g !== group) { group = g; const h = document.createElement('h2'); h.textContent = g === 1 ? 'いま遊べるもの（本番：TypeScript + Vite + Canvas）' : g === 2 ? '前の試作（確かめるための使い捨て）' : 'そのほか'; list.appendChild(h); }
     const a = document.createElement('a'); a.className = 'card';
     a.href = `https://raw.githack.com/${REPO}/${sha}/prototype/${f.name}`;
     a.innerHTML = `<div class="t"></div><div class="d"></div>`;
