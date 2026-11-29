@@ -1,6 +1,52 @@
 # mining-craft-game（仮）
 
-実在の鉱物を掘って、精錬して、配合比を変えて自作合金を作る2D採掘・クラフトゲームの企画repo。
+実在の鉱物を掘って、精錬して、配合比を変えて自作の合金を作る、2D採掘・クラフトゲーム（Terraria風）の企画repo。いまは企画と試作の段階。
+
+## どんなゲームか
+- **根底の方針は「自由気ままに」**。メインの目的は置かず、掘る・作る・寄り道するのを好きに楽しむ。町の再興や「深くなるほど世界が変わっていく謎」は、やってもやらなくてもいい要素
+- **合金が主役**。実在の鉱物（孔雀石・錫石・赤鉄鉱など）を掘って精錬し、配合を変えて合金を作る。たとえば銅の剣では弾かれる硬い敵が出て、川底で錫石を探し、初めての青銅を作って越える
+- 合金の性能は6つの軸（1〜100が目安）で表し、配合や手間で伸ばせる。100を超えるのは手間のかかるやり込み要素
+- 武器・道具はすべてパーツ式（主パーツ・持ち手・核）。クラス固定なしで、誰でもどの武器も使える
+- 序盤〜中盤は実在の素材が主役で、進むほどオリジナル鉱石が増える
+
+くわしくは企画の正本 [`docs/design.md`](docs/design.md) を参照。
+
+## 試作で遊ぶ
+ブラウザで開くだけで遊べる（インストール不要）。
+
+**▶ [試作の入口](https://raw.githack.com/ktkhikr1228-lab/Game-Create/main/prototype/index.html?ref=main)**
+
+入口のページから各試作を選ぶ。おすすめは「青銅の剣の場面」：町・川・硬い敵・るつぼがひとつの場面に入っていて、銅の剣 → 錫を探す → 初めての青銅、の流れを試せる。
+
+- 試作は「確かめるための使い捨て」。本番はこれとは別に作り直す
+- 試作の一部は Phaser（CDNから読み込み）を使っている。外部の素材は [`THIRD_PARTY.md`](THIRD_PARTY.md) に記録
+
+## 本番の技術
+- **TypeScript + Vite + HTML5 Canvas**（2026-11-29 に決定。試作で使った Phaser は本番に使わない）
+- 遊ぶのはブラウザ（PC向けの軽量配信が主）
+- 出力は純粋な静的ファイル（`dist/`）で、どの静的ホスティングにもそのまま載せられる構成にする（相対パス運用、`localStorage` のキーにゲーム名を付ける、将来のAPI通信は専用モジュールに分ける）
+- 決めた理由と却下した案（Godot 4・Unity WebGL など）は [`docs/decisions.md`](docs/decisions.md) に残している
+
+## 企画の進め方
+- 最終判断はオーナー（人間）が行う。AIは提案・批評・整理・実装をする役
+- [`docs/design.md`](docs/design.md)：企画の正本。項目ごとに `確定` / `案` / `未決` の状態を付けている
+- [`docs/decisions.md`](docs/decisions.md)：決定ログ。いつ・何を・なぜ決めたか、と**却下した案**を残す
+- 現実の鉱物・冶金の話（`【現】`）とゲーム独自の効果（`【ゲ】`）を分けて議論する。ゲーム内の文章は、その世界の住人の言葉で書く（ルールは [`AGENTS.md`](AGENTS.md)）
+
+### AIとの仕組み（GitHub Actions）
+| 仕組み | 何をするか |
+|---|---|
+| AI会議 | Claude・GPT・Gemini の3モデルが、Issue上で順に意見を書き、2周目で反論・補足し、最後にまとめ役が「オーナーに決めてほしいこと」を整理する。オーナーが開いたときだけ動く |
+| Gemini PRレビュー | PRに `@gemini-cli /review` とコメントすると、Geminiが差分を読んでレビューを1つのコメントで返す |
+| Gemini PR作成 | Issueに `@gemini-cli /pr` とコメントすると、Geminiが依頼どおりにファイルを変えたPRを作る。マージするかはオーナーが決める |
+
+- どれもオーナーだけが呼べる。AIにはリポジトリを直接操作する道具を持たせず、返ってきた文章や変更をワークフローが投稿する
+- 仕組みは `.github/workflows/` と `tools/`（Python標準ライブラリだけ。テスト付き）
+- 詳しい使い方と準備は、下の「運用メモ」
+
+---
+
+# 運用メモ（セットアップの詳細）
 
 ## 本番フロントエンド（ビルド・デプロイ）
 本番のゲーム本体（SMELTERIA）は **リポジトリのルート直下** にある（`package.json` / `vite.config.ts` / `index.html` / `src/`）。TypeScript + Vite + HTML5 Canvas で、ビルドすると静的ファイルだけが `dist/` に出る。
@@ -27,7 +73,13 @@ npm run preview  # 任意：dist/ をローカルで確認
 | `CLAUDE.md` | AGENTS.md を読み込むだけ（Claude が読む） |
 | `GEMINI.md` | AGENTS.md を読み込むだけ（Gemini CLI が読む） |
 | `.github/ISSUE_TEMPLATE/meeting.md` | 会議用Issueテンプレート |
-| `.github/workflows/claude.yml` | Issueで @claude を呼べるようにするAction |
+| `.github/workflows/claude.yml` | Issueで @claude を呼べるようにするAction（いまは停止中） |
+| `.github/workflows/ai-meeting.yml` | AI会議 |
+| `.github/workflows/gemini-review.yml` | Gemini PRレビュー |
+| `.github/workflows/gemini-pr.yml` | Gemini PR作成 |
+| `tools/` | 上のワークフローが使うPythonスクリプトとテスト |
+| `prototype/` | ブラウザで遊べる使い捨ての試作（入口は `index.html`） |
+| `THIRD_PARTY.md` | 外部の素材・ライブラリの記録 |
 
 ## 会議の回し方
 1. 「会議」テンプレートでIssueを立てる
