@@ -48,9 +48,25 @@
 
 # 運用メモ（セットアップの詳細）
 
+## 本番フロントエンド（ビルド・デプロイ）
+本番のゲーム本体（SMELTERIA）は **リポジトリのルート直下** にある（`package.json` / `vite.config.ts` / `index.html` / `src/`）。TypeScript + Vite + HTML5 Canvas で、ビルドすると静的ファイルだけが `dist/` に出る。
+
+```bash
+npm install      # 依存を入れる（CI なら npm ci）
+npm run build    # 型チェック（tsc）→ vite build。dist/ に静的ファイルが出力される
+npm run preview  # 任意：dist/ をローカルで確認
+```
+
+- 必要なもの：Node.js 18 以上（20 / 22 で確認）
+- デプロイは `dist/` の中身をそのまま静的ホスティングに置くだけ。サーバー側の処理は不要
+- `base: './'`（相対パス）なので、ドメイン直下でもサブディレクトリでも動く
+- 環境変数は今のところ不要。将来使う場合も `.env` / `.env.local` はコミットしない（`.gitignore` 済み）
+- `node_modules/` と `dist/` は Git に入れない（`.gitignore` 済み）
+
 ## 構成
 | パス | 中身 |
 |---|---|
+| `package.json` / `vite.config.ts` / `index.html` / `src/` | 本番フロントエンド（上の「本番フロントエンド」参照） |
 | `docs/design.md` | 企画の正本（コンセプト・方針・鉱物候補・未決事項） |
 | `docs/decisions.md` | 決定ログ（いつ・何を・なぜ決めたか） |
 | `AGENTS.md` | AI参加者の共通ルール（Codex / ChatGPT が読む） |
