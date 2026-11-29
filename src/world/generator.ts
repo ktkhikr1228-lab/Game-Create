@@ -600,6 +600,21 @@ export function generateWorld(seed: number, width = 320, height = 144): WorldSta
     }
   }
 
+  // 序盤洞窟の奥：小部屋の右端からさらに右下へ降りる通路＋2つ目の部屋（1段ずつの段差で歩いて戻れる）
+  const deepSlopeStartTx = chamberStartTx + chamberWidth;
+  const deepSlopeLength = 12;
+  const deepRoomWidth = 9;
+  for (let k = 0; k < deepSlopeLength + deepRoomWidth; k++) {
+    const tx = deepSlopeStartTx + k;
+    if (tx >= width - 4) break;
+    const inRoom = k >= deepSlopeLength;
+    const floorY = Math.min(height - 6, chamberFloorBase + 1 + Math.min(k, deepSlopeLength - 1));
+    const ceilY = floorY - (inRoom ? 6 : 5);
+    for (let ty = ceilY; ty < floorY; ty++) {
+      carveAir(tx, ty);
+    }
+  }
+
   // 3b) ワールド地下全体（深さ15〜90）に自然な小〜中規模の洞窟ポケット群を生成
   const pockets: { cx: number; cy: number; rx: number; ry: number }[] = [];
   const undergroundSpan = Math.max(40, height - baseSurfaceY);
@@ -631,7 +646,7 @@ export function generateWorld(seed: number, width = 320, height = 144): WorldSta
 
     // 町の真下（浅〜中層）、序盤洞窟の周囲、水盆直下は避ける
     if (cx >= townMinTx - 4 && cx <= townMaxTx + 4 && depth < 32) continue;
-    if (cx >= caveStartTx - 5 && cx <= chamberStartTx + chamberWidth + 5 && depth < 26) continue;
+    if (cx >= caveStartTx - 5 && cx <= deepSlopeStartTx + deepSlopeLength + deepRoomWidth + 5 && depth < 34) continue;
     if (isUnderWaterBasinProtection(cx, cy - 4)) continue;
 
     // 他のポケットと近すぎないよう間隔を保つ
@@ -760,6 +775,26 @@ export function generateWorld(seed: number, width = 320, height = 144): WorldSta
     return false;
   };
 
+  const STARTER_VEIN_MIN_DEPTH = 4;
+  const STARTER_VEIN_MAX_DEPTH = 30;
+  /** 近くの床（立てる場所）から、プレイヤーの胸の高さを中心に半径3.5マス以内か */
+  const isReachableFromFloor = (x: number, y: number): boolean => {
+    for (let cx = x - 3; cx <= x + 3; cx++) {
+      if (cx < 1 || cx >= width - 1) continue;
+      for (let fy = y - 2; fy <= y + 5; fy++) {
+        if (fy < 4 || fy >= height - 1) continue;
+        const floorSolid = tiles[idx(cx, fy)].rock !== "air";
+        if (!floorSolid) continue;
+        if (tiles[idx(cx, fy - 1)].rock !== "air" || tiles[idx(cx, fy - 2)].rock !== "air" || tiles[idx(cx, fy - 3)].rock !== "air") continue;
+        const chestY = fy - 1.5;
+        const dx = cx - x;
+        const dy = chestY - y;
+        if (dx * dx + dy * dy <= 3.5 * 3.5) return true;
+      }
+    }
+    return false;
+  };
+
   // 4a) 序盤洞窟の壁面付近（深さ6〜14マス）に自然銅・孔雀石・錫石・石炭の4塊を確実に配置
   const placeStarterCaveVein = (
     oreId: string,
@@ -772,12 +807,13 @@ export function generateWorld(seed: number, width = 320, height = 144): WorldSta
 
     for (let tx = Math.max(2, minTx); tx <= Math.min(width - 3, maxTx); tx++) {
       const sy = surfaceY[tx];
-      for (let d = 6; d <= 14; d++) {
+      for (let d = STARTER_VEIN_MIN_DEPTH; d <= STARTER_VEIN_MAX_DEPTH; d++) {
         const ty = sy + d;
         if (ty >= height - 2) continue;
         const tile = tiles[idx(tx, ty)];
         if (!isStoneRock(tile.rock) || tile.oreId) continue;
-        if (isAdjacentToAir(tx, ty)) {
+        // 洞窟の床に立ったまま手が届く壁・床だけを候補にする（天井の届かない鉱脈を避ける）
+        if (isAdjacentToAir(tx, ty) && isReachableFromFloor(tx, ty)) {
           wallCandidates.push({ x: tx, y: ty });
         } else {
           fallbackCandidates.push({ x: tx, y: ty });
@@ -790,7 +826,7 @@ export function generateWorld(seed: number, width = 320, height = 144): WorldSta
       while (pool.length > 0) {
         const pickIdx = rng.int(0, pool.length - 1);
         const cand = pool.splice(pickIdx, 1)[0];
-        if (placeContiguousVein(cand.x, cand.y, oreId, targetSize, 6, 14) >= 3) {
+        if (placeContiguousVein(cand.x, cand.y, oreId, targetSize, STARTER_VEIN_MIN_DEPTH, STARTER_VEIN_MAX_DEPTH) >= 3) {
           return true;
         }
       }
@@ -806,6 +842,10 @@ export function generateWorld(seed: number, width = 320, height = 144): WorldSta
   placeStarterCaveVein("coal", caveStartTx + 8, caveStartTx + 15, 5);
   placeStarterCaveVein("malachite", caveStartTx + 11, chamberStartTx + 4, 5);
   placeStarterCaveVein("cassiterite", chamberStartTx + 3, chamberStartTx + chamberWidth + 1, 4);
+  // 奥の通路と2つ目の部屋：錫石と石炭をもう1塊ずつ（青銅に必要な錫を洞窟だけでも集められるように）
+  placeStarterCaveVein("cassiterite", deepSlopeStartTx + 2, deepSlopeStartTx + deepSlopeLength, 4);
+  placeStarterCaveVein("coal", deepSlopeStartTx + deepSlopeLength, deepSlopeStartTx + deepSlopeLength + deepRoomWidth, 5);
+  placeStarterCaveVein("native_copper", deepSlopeStartTx + deepSlopeLength + 2, deepSlopeStartTx + deepSlopeLength + deepRoomWidth + 1, 4);
 
   // 4b) 川岸および川底（riverbank）の川砂に砂錫（cassiterite、深さ1〜9・3〜4マス連結）を配置
   for (let tx = 4; tx < width - 4; tx += 11) {

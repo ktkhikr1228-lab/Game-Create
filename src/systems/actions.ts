@@ -1,3 +1,11 @@
+import {
+  FIRST_ALLOY_SN_PCT,
+  MAX_TIER_T1,
+  TIER_BASE_MUL,
+  computeCuSnAxes,
+  cuSnAlloyName,
+  cuSnCost,
+} from "../data/alloys";
 import { METAL_BY_ID } from "../data/metals";
 import { ORE_BY_ID } from "../data/ores";
 import { PHYSICS } from "../data/physics";
@@ -116,6 +124,49 @@ export function applyAction(state: WorldState, action: WorldAction): ActionResul
       return { ok: true, message: state.message };
     }
 
+    case "cast_pickaxe": {
+      // るつぼで配合 → 型に流してツルハシの先端 → 柄と組み立て（v0.1 の簡易鋳造）
+      const firstTime = !(state.alloyLog && state.alloyLog.length > 0);
+      const snPct = firstTime ? FIRST_ALLOY_SN_PCT : Math.max(0, Math.min(100, Math.round(action.snPct / 10) * 10));
+      const tiers = Math.max(1, Math.min(MAX_TIER_T1, Math.round(action.tiers)));
+      const { handle } = action;
+      const cost = cuSnCost(snPct, tiers);
+      const needWood = 2; // TODO(未決): 仮コスト
+      const haveCu = state.inventory.metals.copper ?? 0;
+      const haveSn = state.inventory.metals.tin ?? 0;
+      if (haveCu < cost.copper || haveSn < cost.tin) {
+        state.message = `材料が足りません（銅 ${haveCu}/${cost.copper}・錫 ${haveSn}/${cost.tin}）`;
+        return { ok: false, message: state.message };
+      }
+      if ((state.inventory.woods[handle] ?? 0) < needWood) {
+        state.message = `${TREE_BY_ID[handle].nameJa}材が${needWood}本必要です`;
+        return { ok: false, message: state.message };
+      }
+      state.inventory.metals.copper = haveCu - cost.copper;
+      state.inventory.metals.tin = haveSn - cost.tin;
+      state.inventory.woods[handle] -= needWood;
+
+      const axes = computeCuSnAxes(snPct);
+      const alloyName = cuSnAlloyName(snPct);
+      const tDef = TREE_BY_ID[handle];
+      state.player.pickaxe = {
+        nameJa: `${alloyName}のツルハシ（Cu${100 - snPct}:Sn${snPct}・${tiers}段・${tDef.nameJa}柄）`,
+        headMetal: "bronze",
+        handleTree: handle,
+        snPct,
+        tiers,
+        axes,
+        reachBlocks: PHYSICS.BASE_REACH_TILES + tDef.reachBonusBlocks,
+        durability: Math.round(120 * tDef.durabilityMul * (TIER_BASE_MUL[tiers - 1] ?? 1)),
+      };
+      state.alloyLog ??= [];
+      state.alloyLog.push({ nameJa: alloyName, snPct, tiers, axes: { ...axes } });
+      state.message = firstTime
+        ? `初めての${alloyName}ができた！（硬さ ${axes.hardness}）次からは配合を変えられる`
+        : `${state.player.pickaxe.nameJa} を作った（硬さ ${axes.hardness}）`;
+      return { ok: true, message: state.message };
+    }
+
     case "craft_pickaxe": {
       const { metal, handle } = action;
       const needMetal = 6; // TODO(未決): 仮コスト
@@ -140,6 +191,9 @@ export function applyAction(state: WorldState, action: WorldAction): ActionResul
         durability: Math.round(120 * tDef.durabilityMul),
       };
       state.message = `${state.player.pickaxe.nameJa} を作った！（硬さ ${mDef.axes.hardness}）`;
+      if (metal === "copper" && !(state.alloyLog && state.alloyLog.length > 0)) {
+        state.message += " 錫を混ぜればもっと硬くなる。錫石は洞窟の奥や川の砂に";
+      }
       return { ok: true, message: state.message };
     }
   }

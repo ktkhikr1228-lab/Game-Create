@@ -33,7 +33,10 @@ export interface TreeInstance {
 
 export interface PickaxeSpec {
   nameJa: string;
-  headMetal: MetalId | "starter";
+  headMetal: MetalId | "starter" | "bronze";
+  /** 合金の場合の配合（錫の割合 %）と品質の段 */
+  snPct?: number;
+  tiers?: number;
   handleTree: TreeId;
   axes: Axes;
   reachBlocks: number;
@@ -113,6 +116,13 @@ export interface Inventory {
   blocks: Partial<Record<RockId, number>>;
 }
 
+export interface AlloyRecord {
+  nameJa: string;
+  snPct: number;
+  tiers: number;
+  axes: Axes;
+}
+
 export interface WorldState {
   seed: number;
   width: number;
@@ -129,6 +139,8 @@ export interface WorldState {
   inventory: Inventory;
   discoveredOres: string[];
   discoveredTrees: TreeId[];
+  /** るつぼで作った合金の記録（図鑑用：名前・配合・品質の段・実際の値） */
+  alloyLog?: AlloyRecord[];
   message: string;
 }
 
@@ -138,7 +150,8 @@ export type WorldAction =
   | { type: "place"; tx: number; ty: number; rock: RockId }
   | { type: "chop"; treeInstanceId: number }
   | { type: "smelt"; oreId: string; count: number; furnaceTier: number }
-  | { type: "craft_pickaxe"; metal: MetalId; handle: TreeId };
+  | { type: "craft_pickaxe"; metal: MetalId; handle: TreeId }
+  | { type: "cast_pickaxe"; snPct: number; tiers: number; handle: TreeId };
 
 export interface ActionResult {
   ok: boolean;

@@ -52,7 +52,8 @@ function renderIcon16(key: string, draw: (g: CanvasRenderingContext2D) => void):
 type Palette4 = readonly [string, string, string, string]; // [暗縁, 主色, 明面, 光沢]
 type Palette3 = readonly [string, string, string]; // [暗, 中, 明]
 
-const METAL_PALETTE: Record<MetalId | "starter", Palette4> = {
+const METAL_PALETTE: Record<MetalId | "starter" | "bronze", Palette4> = {
+  bronze: ["#4f3510", "#b0813a", "#d9ab5c", "#f7e0a6"],
   starter: ["#3a404a", "#7c8696", "#aeb8c7", "#e6edf5"],
   copper: ["#5e2812", "#c86d44", "#ed9a6b", "#ffe1c2"],
   tin: ["#4a525e", "#9aa4b2", "#cbd4e0", "#f5f9ff"],
@@ -204,7 +205,7 @@ function drawOrganicFill(
 // 1) ツルハシ アイコン（斜め構えドット絵）
 // ============================================================================
 
-export function getPickaxeIcon(headMetal: MetalId | "starter", handleTree: TreeId): string {
+export function getPickaxeIcon(headMetal: MetalId | "starter" | "bronze", handleTree: TreeId): string {
   return renderIcon16(`pickaxe:${headMetal}:${handleTree}`, (g) => {
     const [h0, h1, h2] = TREE_WOOD_PALETTE[handleTree] ?? TREE_WOOD_PALETTE.oak;
     const [m0, m1, m2, m3] = METAL_PALETTE[headMetal] ?? METAL_PALETTE.starter;

@@ -745,7 +745,9 @@ function drawHeldItem(ctx: CanvasRenderingContext2D, p: PlayerState, heldItem?: 
     const headCol =
       p.pickaxe.headMetal === "starter"
         ? "#b9c8d6"
-        : (METAL_BY_ID[p.pickaxe.headMetal]?.color ?? "#b9c8d6");
+        : p.pickaxe.headMetal === "bronze"
+          ? "#b0813a"
+          : (METAL_BY_ID[p.pickaxe.headMetal]?.color ?? "#b9c8d6");
     ctx.fillStyle = handleCol;
     ctx.fillRect(0, 6, 10, 2);
     ctx.fillStyle = headCol;
@@ -892,38 +894,39 @@ function drawCharacter(
   const cHair = isGhost ? "#7ec8ff" : "#4a3220";
   const cHelmet = isGhost ? "#7ec8ff" : "#c97b2c";
 
+  // 横2ブロック（当たり判定 30.6px ≒ ローカル17）に見えるよう胴・頭・手足を太めに描く
   // 1) 奥の脚
-  drawLimb(ctx, -1, 1, legB, 3.5, 9.5, cLegBack);
+  drawLimb(ctx, -2.5, 1, legB, 5, 9.5, cLegBack);
   // 2) 奥の腕
-  drawLimb(ctx, -1, -7, armBack, 3.0, 8.5, cArmBack);
+  drawLimb(ctx, -4, -7, armBack, 4, 8.5, cArmBack);
   // 3) 胴体＋ベルト
   ctx.fillStyle = cBody;
-  ctx.fillRect(-4, -8, 8, 10);
+  ctx.fillRect(-6.5, -8, 13, 10);
   if (!isGhost) {
     ctx.fillStyle = "#47301d";
-    ctx.fillRect(-4, -1, 8, 2);
+    ctx.fillRect(-6.5, -1, 13, 2);
   }
   // 4) 手前の脚
-  drawLimb(ctx, 1, 1, legA, 3.5, 9.5, cLegFront);
+  drawLimb(ctx, 2.5, 1, legA, 5, 9.5, cLegFront);
   // 5) 頭・ヘルメット＋ヘッドランプ/髪・目
   ctx.fillStyle = cHead;
-  ctx.fillRect(-4, -17, 8, 9);
+  ctx.fillRect(-5.5, -17, 11, 9);
   ctx.fillStyle = cHair;
-  ctx.fillRect(-5, -16, 2, 4);
+  ctx.fillRect(-6.5, -16, 2, 5);
   ctx.fillStyle = cHelmet;
-  ctx.fillRect(-5, -18, 10, 3);
+  ctx.fillRect(-7, -18.5, 14, 3.5);
   if (!isGhost) {
     ctx.fillStyle = "#fff3b0";
-    ctx.fillRect(2, -17, 2, 2);
+    ctx.fillRect(3.5, -17.5, 2.5, 2.5);
     ctx.fillStyle = "#1b1b1b";
-    ctx.fillRect(1, -14, 2, 2);
+    ctx.fillRect(2, -14, 2, 2);
   }
   // 6) 手前の腕＋手持ちアイテム
   ctx.save();
-  ctx.translate(1, -7);
+  ctx.translate(3, -7);
   ctx.rotate(armFront);
   ctx.fillStyle = cArmFront;
-  ctx.fillRect(-1.5, 0, 3.0, 8.5);
+  ctx.fillRect(-2, 0, 4, 8.5);
   if (!isGhost) {
     drawHeldItem(ctx, p, heldItem);
   }

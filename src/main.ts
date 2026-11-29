@@ -22,6 +22,15 @@ import { hasSavedWorld, loadWorld, saveWorld } from "./systems/storage";
 import { stepWaterSimulation } from "./systems/waterSim";
 import { generateWorld } from "./world/generator";
 import {
+  CU_SN_STEP,
+  FIRST_ALLOY_SN_PCT,
+  MAX_TIER_T1,
+  cuSnAlloyName,
+  cuSnCost,
+  cuSnPreviewDirections,
+  cuSnTraits,
+} from "./data/alloys";
+import {
   BLOCK_PX,
   type ActionResult,
   type Afterimage,
@@ -756,8 +765,84 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   // 工房モーダル [F]（かまど・金床）
   // ============================================================================
 
+  // るつぼ（銅・錫の合金 → 型に流してツルハシの先端 → 柄と組み立て）
+  let crucibleSn = FIRST_ALLOY_SN_PCT;
+  let crucibleTiers = 1;
+
+  function renderCrucibleHtml(hasWood: boolean): string {
+    const firstTime = !(state.alloyLog && state.alloyLog.length > 0);
+    if (firstTime) crucibleSn = FIRST_ALLOY_SN_PCT;
+    const sn = crucibleSn;
+    const cost = cuSnCost(sn, crucibleTiers);
+    const haveCu = state.inventory.metals.copper ?? 0;
+    const haveSn = state.inventory.metals.tin ?? 0;
+    const perSet = cuSnCost(sn, 1);
+    const maxTiersByMat = Math.min(
+      MAX_TIER_T1,
+      Math.floor(Math.min(perSet.copper > 0 ? haveCu / perSet.copper : 99, perSet.tin > 0 ? haveSn / perSet.tin : 99)),
+    );
+    const canCast = hasWood && haveCu >= cost.copper && haveSn >= cost.tin;
+    const preview = cuSnPreviewDirections(sn);
+    const top = preview.changes.slice(0, 3).map((c) => `${c.up ? "↑" : "↓"}${c.label}`).join(" ");
+    const rest = preview.changes.slice(3).map((c) => `${c.up ? "↑" : "↓"}${c.label}`).join(" ");
+    const traits = cuSnTraits(sn);
+    const traitTag = traits.includes("resonance") ? ` <span class="tag">響き</span>` : "";
+    const lockNote = firstTime
+      ? `<div style="color:#a8d8ff; font-size:12px; margin:2px 0 4px;">最初の1回は Cu90:Sn10 で作る。次からは配合を動かせる。</div>`
+      : "";
+    const logRows = (state.alloyLog ?? [])
+      .map((r) => `<li>${r.nameJa}（Cu${100 - r.snPct}:Sn${r.snPct}・${r.tiers}段）硬さ${r.axes.hardness} 粘り${r.axes.toughness}</li>`)
+      .join("");
+    return `
+      <div class="inv-sec-title"><span>るつぼ（銅・錫の合金 → ツルハシ）</span></div>
+      ${lockNote}
+      <div class="row">
+        <span class="row-main">配合：
+          <button class="sm-btn" id="btnSnMinus" ${firstTime || sn <= 0 ? "disabled" : ""}>−</button>
+          <b style="min-width:110px; display:inline-block; text-align:center;">Cu${100 - sn} : Sn${sn}</b>
+          <button class="sm-btn" id="btnSnPlus" ${firstTime || sn >= 100 ? "disabled" : ""}>＋</button>
+          <span style="color:#ffd57a;">${cuSnAlloyName(sn)}${traitTag}</span>
+        </span>
+      </div>
+      <div class="row">
+        <span class="row-main">品質の段：
+          <button class="sm-btn" id="btnTierMinus" ${crucibleTiers <= 1 ? "disabled" : ""}>−</button>
+          <b style="min-width:40px; display:inline-block; text-align:center;">${crucibleTiers}段</b>
+          <button class="sm-btn" id="btnTierPlus" ${crucibleTiers >= MAX_TIER_T1 ? "disabled" : ""}>＋</button>
+          <small style="color:#9aa4b2;">1段＝10本・石のかまどは${MAX_TIER_T1}段まで・今の材料で最大${Math.max(0, maxTiersByMat)}段</small>
+        </span>
+      </div>
+      <div class="row"><span>銅：必要${cost.copper}／利用可能${haveCu}　錫：必要${cost.tin}／利用可能${haveSn}　木材：必要2</span></div>
+      <div class="row"><span>${preview.baseNameJa}より ${top || "変化なし"}${rest ? ` <small style="color:#9aa4b2;">（ほか ${rest}）</small>` : ""}</span></div>
+      <div class="row">
+        <span class="row-main">
+          <img class="px-icon" src="${getPickaxeIcon("bronze", (document.getElementById("craftWood") as HTMLSelectElement | null)?.value as TreeId ?? "oak")}" width="24" height="24" alt="合金のツルハシ" />
+          <span>型に流してツルハシを作る（柄は上で選んだ木材）</span>
+        </span>
+        <button class="sm-btn" id="btnCast" ${canCast ? "" : "disabled"}>作る</button>
+      </div>
+      ${logRows ? `<div style="font-size:12px; color:#c9d3e0;">作った合金の記録<ul style="margin:2px 0 0 18px; padding:0;">${logRows}</ul></div>` : ""}
+    `;
+  }
+
+  function bindCrucibleEvents(): void {
+    const on = (id: string, fn: () => void) =>
+      document.getElementById(id)?.addEventListener("click", () => {
+        fn();
+        renderWorkshop();
+      });
+    on("btnSnMinus", () => (crucibleSn = Math.max(0, crucibleSn - CU_SN_STEP)));
+    on("btnSnPlus", () => (crucibleSn = Math.min(100, crucibleSn + CU_SN_STEP)));
+    on("btnTierMinus", () => (crucibleTiers = Math.max(1, crucibleTiers - 1)));
+    on("btnTierPlus", () => (crucibleTiers = Math.min(MAX_TIER_T1, crucibleTiers + 1)));
+    on("btnCast", () => {
+      const sel = document.getElementById("craftWood") as HTMLSelectElement | null;
+      if (!sel) return;
+      dispatch({ type: "cast_pickaxe", snPct: crucibleSn, tiers: crucibleTiers, handle: sel.value as TreeId });
+    });
+  }
+
   function renderWorkshop(): void {
-    const coalCount = state.inventory.ores.coal ?? 0;
     const oreEntries = Object.entries(state.inventory.ores).filter(([, c]) => c > 0);
     const oreRows = oreEntries.length === 0
       ? `<p style="color:#9aa4b2; margin:6px 0;">手持ちの鉱石がありません。地下を掘って集めましょう。</p>`
@@ -766,7 +851,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
           const isCoal = id === "coal";
           const preview = getSmeltPreview(id, count, 1);
           const detail = isCoal
-            ? "（燃料：かまど・将来の鋼用）"
+            ? "（今は使い道なし・いずれ燃料に）"
             : preview.canSmelt
               ? `→ ${preview.metalName} ×${preview.metalAmount}`
               : `（${preview.reason}）`;
@@ -777,7 +862,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
                 <img class="px-icon" src="${getOreIcon(id)}" width="24" height="24" alt="${ore?.nameJa ?? id}" />
                 <span>${ore?.nameJa ?? id} ×${count} <small style="color:${detailCol};">${detail}</small></span>
               </span>
-              <button class="sm-btn" data-smelt="${id}" ${preview.canSmelt ? "" : "disabled"}>${isCoal ? "燃料用" : "まとめて精錬"}</button>
+              ${isCoal ? "" : `<button class="sm-btn" data-smelt="${id}" ${preview.canSmelt ? "" : "disabled"}>まとめて精錬</button>`}
             </div>
           `;
         }).join("");
@@ -813,11 +898,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
         <button class="sm-btn" id="btnCloseWorkshop">閉じる</button>
       </div>
       <div class="inv-sec-title">
-        <span>石のかまど（T1：銅・錫の精錬）</span>
-        <span class="fuel-badge ${coalCount > 0 ? "has-fuel" : ""}" title="かまど燃料・将来の鋼製錬用">
-          <img class="px-icon" src="${getOreIcon("coal")}" alt="石炭" />
-          <span>燃料：石炭 ×${coalCount}</span>
-        </span>
+        <span>石のかまど（T1：銅・錫の精錬・燃料なし）</span>
       </div>
       ${oreRows}
       <div class="inv-sec-title"><span>金床（パーツ式ツルハシ作成）</span></div>
@@ -831,6 +912,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
         </span>
         <button class="sm-btn" id="btnCraftCopper" ${canCraftCopper ? "" : "disabled"}>作成</button>
       </div>
+      ${renderCrucibleHtml(woodOptions.length > 0)}
       <div class="inv-sec-title"><span>所持金属</span></div>
       <div class="inv-grid compact">${metalChips}</div>
     `;
@@ -849,6 +931,8 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       dispatch({ type: "craft_pickaxe", metal: "copper" as MetalId, handle: sel.value as TreeId });
       renderWorkshop();
     });
+
+    bindCrucibleEvents();
 
     document.getElementById("btnCloseWorkshop")!.addEventListener("click", () => {
       closeAllModals();
@@ -876,7 +960,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
             const preview = getSmeltPreview(id, 1, 1);
             const note =
               id === "coal"
-                ? "燃料（かまど・将来の鋼用）"
+                ? "今は使い道なし（いずれ燃料に）"
                 : preview.canSmelt
                   ? `T1精錬可 → ${preview.metalName}`
                   : ore?.metal

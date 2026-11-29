@@ -32,8 +32,8 @@ export const METAL_CATALOG: readonly MetalDefinition[] = [
     id: "copper",
     nameJa: "銅",
     color: "#C86D44",
-    // TODO(未決): 仮の6軸値
-    axes: { hardness: 8, toughness: 24, heatRes: 28, corrosionRes: 32, manaCond: 68, heatCond: 75 },
+    // TODO(未決): 仮の6軸値（v0.1 ブリーフのたたき台に合わせた）
+    axes: { hardness: 8, toughness: 58, heatRes: 40, corrosionRes: 40, manaCond: 72, heatCond: 74 },
     traits: ["workability"],
   },
   {
@@ -41,7 +41,7 @@ export const METAL_CATALOG: readonly MetalDefinition[] = [
     nameJa: "錫",
     color: "#B4BCC6",
     // TODO(未決): 仮の6軸値
-    axes: { hardness: 4, toughness: 18, heatRes: 10, corrosionRes: 48, manaCond: 22, heatCond: 30 },
+    axes: { hardness: 3, toughness: 24, heatRes: 8, corrosionRes: 54, manaCond: 18, heatCond: 22 },
     traits: ["workability"],
   },
   {
