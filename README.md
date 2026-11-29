@@ -16,9 +16,11 @@
 
 **▶ [試作の入口](https://raw.githack.com/ktkhikr1228-lab/Game-Create/main/prototype/index.html?ref=main)**
 
-入口のページから各試作を選ぶ。おすすめは「青銅の剣の場面」：町・川・硬い敵・るつぼがひとつの場面に入っていて、銅の剣 → 錫を探す → 初めての青銅、の流れを試せる。
+**▶ [SMELTERIA v0.1 をすぐ遊ぶ](https://raw.githack.com/ktkhikr1228-lab/Game-Create/main/prototype/smelteria-v01-playtest.html)**（本番の最初の版。1ファイルにまとめた試遊用ビルド）
 
-- 試作は「確かめるための使い捨て」。本番はこれとは別に作り直す
+おすすめは SMELTERIA v0.1：地上から掘り進んで銅と錫の鉱石を集め、石炭で焼き、るつぼで配合して青銅のツルハシを作るところまで遊べる。入口のページには、それより前の試作（「青銅の剣の場面」など）も並んでいる。
+
+- 前の試作は「確かめるための使い捨て」。本番（SMELTERIA）は別に作り直している
 - 試作の一部は Phaser（CDNから読み込み）を使っている。外部の素材は [`THIRD_PARTY.md`](THIRD_PARTY.md) に記録
 
 ## 本番の技術
