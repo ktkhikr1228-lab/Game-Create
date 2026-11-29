@@ -932,7 +932,9 @@ function drawHeldItem(ctx: CanvasRenderingContext2D, p: PlayerState, heldItem?: 
     const headCol =
       p.pickaxe.headMetal === "starter"
         ? "#b9c8d6"
-        : (METAL_BY_ID[p.pickaxe.headMetal]?.color ?? "#b9c8d6");
+        : p.pickaxe.headMetal === "bronze"
+          ? "#b0813a"
+          : (METAL_BY_ID[p.pickaxe.headMetal]?.color ?? "#b9c8d6");
     ctx.fillStyle = handleCol;
     ctx.fillRect(-0.4, 6.2, 10.8, 2.0);
     ctx.fillStyle = headCol;
