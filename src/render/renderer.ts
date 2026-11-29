@@ -180,6 +180,183 @@ let backwallDirtCache: HTMLCanvasElement[] | null = null;
 let backwallStoneCache: HTMLCanvasElement[] | null = null;
 let crackSpritesCache: HTMLCanvasElement[] | null = null;
 
+// ============================================================================
+// 暗闇オーバーレイ 256段階 LUT & 空グラデーションキャッシュ（60 FPS 最適化）
+// ============================================================================
+
+const DARK_FILL_LUT: readonly string[] = Array.from({ length: 256 }, (_, i) => {
+  const lv = i / 255;
+  const alpha = Math.pow(1 - lv, 1.15) * 0.96;
+  return `rgba(5, 7, 12, ${alpha.toFixed(3)})`;
+});
+
+let cachedSkyCtx: CanvasRenderingContext2D | null = null;
+let cachedSkyH = -1;
+let cachedSkyGrads: [CanvasGradient, CanvasGradient, CanvasGradient] | null = null;
+
+function getSkyGradient(ctx: CanvasRenderingContext2D, viewH: number, undergroundT: number): CanvasGradient {
+  if (cachedSkyCtx !== ctx || cachedSkyH !== viewH || !cachedSkyGrads) {
+    const gDay = ctx.createLinearGradient(0, 0, 0, viewH);
+    gDay.addColorStop(0, "#4c91c7");
+    gDay.addColorStop(0.55, "#9bd0eb");
+    gDay.addColorStop(1, "#181c26");
+
+    const gMid = ctx.createLinearGradient(0, 0, 0, viewH);
+    gMid.addColorStop(0, "#213652");
+    gMid.addColorStop(0.55, "#2c4663");
+    gMid.addColorStop(1, "#181c26");
+
+    const gDeep = ctx.createLinearGradient(0, 0, 0, viewH);
+    gDeep.addColorStop(0, "#0b0e16");
+    gDeep.addColorStop(1, "#05070c");
+
+    cachedSkyCtx = ctx;
+    cachedSkyH = viewH;
+    cachedSkyGrads = [gDay, gMid, gDeep];
+  }
+  if (undergroundT >= 0.95) return cachedSkyGrads[2];
+  if (undergroundT > 0.45) return cachedSkyGrads[1];
+  return cachedSkyGrads[0];
+}
+
+// ============================================================================
+// 高コントラスト3段階ヒビ割れテクスチャ（濃い亀裂コア #06080d ＋ 明破断面エッジ）
+// ============================================================================
+
+function buildCrackTextures(): HTMLCanvasElement[] {
+  const CORE_COL = "#06080d";
+  const EDGE_COL = "rgba(242, 248, 255, 0.78)";
+  const SHATTER_COL = "rgba(242, 248, 255, 0.92)";
+
+  // 角落としタイル(C=3)でも外にはみ出さないよう四隅の極端な2x2領域は避ける
+  const isCornerCutZone = (x: number, y: number): boolean =>
+    (x <= 1 && y <= 1) ||
+    (x >= 14 && y <= 1) ||
+    (x <= 1 && y >= 14) ||
+    (x >= 14 && y >= 14);
+
+  const stageRects: readonly (readonly [number, number, number, number][])[] = [
+    // Stage 1: 中央から斜めに走る明確な2px太さの亀裂
+    [
+      [4, 4, 2, 2],
+      [5, 5, 2, 2],
+      [7, 6, 2, 2],
+      [8, 8, 2, 2],
+      [10, 9, 2, 2],
+      [11, 11, 2, 1],
+      [6, 8, 2, 1],
+    ],
+    // Stage 2: 4方向へ枝分かれする広い亀裂＋中央の破片欠け
+    [
+      // 中央コア拡大
+      [6, 6, 3, 3],
+      [7, 7, 3, 2],
+      // 左上枝
+      [4, 4, 2, 2],
+      [3, 3, 2, 2],
+      [2, 2, 2, 1],
+      // 右上枝
+      [9, 5, 2, 2],
+      [11, 4, 2, 2],
+      [12, 3, 2, 1],
+      // 左下枝
+      [5, 9, 2, 2],
+      [4, 11, 2, 2],
+      [3, 12, 1, 2],
+      // 右下枝
+      [9, 9, 2, 2],
+      [11, 10, 2, 2],
+      [12, 12, 2, 2],
+    ],
+    // Stage 3: ブロック外周4辺まで貫通する激しい網状亀裂＋砕けエッジ
+    [
+      // 中央大欠け
+      [6, 6, 4, 3],
+      [5, 7, 2, 2],
+      // 上辺貫通
+      [7, 0, 2, 3],
+      [6, 2, 2, 2],
+      [8, 4, 2, 2],
+      // 下辺貫通
+      [7, 10, 2, 3],
+      [6, 13, 2, 3],
+      [11, 12, 2, 4],
+      // 左辺貫通
+      [0, 6, 3, 2],
+      [2, 7, 2, 2],
+      [0, 11, 3, 2],
+      [2, 11, 2, 2],
+      // 右辺貫通
+      [13, 4, 3, 2],
+      [11, 5, 2, 2],
+      [13, 10, 3, 2],
+      [11, 9, 2, 2],
+      // 4方向主枝＋網状クロス連結
+      [2, 2, 2, 2],
+      [3, 3, 2, 2],
+      [4, 5, 2, 2],
+      [11, 2, 2, 2],
+      [10, 4, 2, 2],
+      [4, 9, 2, 2],
+      [3, 12, 2, 2],
+      [9, 10, 2, 2],
+      [4, 7, 2, 2],
+      [10, 7, 2, 2],
+    ],
+  ];
+
+  return stageRects.map((rects, stageIdx) =>
+    makeCanvas(16, 16, (g) => {
+      const core = new Uint8Array(16 * 16);
+      for (const [rx, ry, rw, rh] of rects) {
+        for (let y = ry; y < ry + rh; y++) {
+          for (let x = rx; x < rx + rw; x++) {
+            if (x < 0 || x >= 16 || y < 0 || y >= 16) continue;
+            if (isCornerCutZone(x, y)) continue;
+            core[y * 16 + x] = 1;
+          }
+        }
+      }
+
+      // 明るい破断面エッジをコアのすぐ上・右に添えて、暗い岩・石炭・洞窟でもくっきり浮かび上がらせる
+      g.fillStyle = EDGE_COL;
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          if (core[y * 16 + x]) continue;
+          if (isCornerCutZone(x, y)) continue;
+          const belowCore = y + 1 < 16 && core[(y + 1) * 16 + x] === 1;
+          const leftCore = x > 0 && core[y * 16 + (x - 1)] === 1;
+          if (belowCore || leftCore) {
+            g.fillRect(x, y, 1, 1);
+          }
+        }
+      }
+
+      // 濃い亀裂コア本体
+      g.fillStyle = CORE_COL;
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          if (core[y * 16 + x]) {
+            g.fillRect(x, y, 1, 1);
+          }
+        }
+      }
+
+      // Stage 2/3 の砕け破片ハイライト（中央・分岐の欠けエッジを強調）
+      if (stageIdx >= 1) {
+        px(g, 8, 5, SHATTER_COL, 1, 1);
+        px(g, 5, 8, SHATTER_COL, 1, 1);
+      }
+      if (stageIdx === 2) {
+        px(g, 9, 4, SHATTER_COL, 1, 1);
+        px(g, 5, 10, SHATTER_COL, 1, 1);
+        px(g, 11, 7, SHATTER_COL, 1, 1);
+        px(g, 6, 12, SHATTER_COL, 1, 1);
+      }
+    }),
+  );
+}
+
 function ensureTileCaches(): void {
   if (rockTextureCache) return;
 
@@ -206,37 +383,7 @@ function ensureTileCaches(): void {
     makeCanvas(16, 16, (g) => drawOrganicBase(g, 2200 + v * 97, "#1c2029", "#252a36", "#2e3542", true)),
   );
 
-  // block-texture-studio.html 準拠の3段階ピクセルヒビ割れ（暗い岩でも視認できるよう微縁付き）
-  crackSpritesCache = [1, 2, 3].map((st) =>
-    makeCanvas(16, 16, (g) => {
-      const c = "#0b0d12";
-      const rim = "rgba(255,255,255,0.22)";
-      if (st >= 1) {
-        px(g, 7, 5, rim, 2, 1);
-        px(g, 7, 6, c, 2, 2);
-        px(g, 6, 8, c, 2, 1);
-        px(g, 8, 8, c, 1, 2);
-      }
-      if (st >= 2) {
-        px(g, 4, 4, c, 3, 1);
-        px(g, 5, 5, c, 2, 1);
-        px(g, 9, 8, c, 3, 1);
-        px(g, 5, 9, c, 1, 3);
-        px(g, 9, 7, rim, 2, 1);
-      }
-      if (st >= 3) {
-        px(g, 2, 2, c, 3, 1);
-        px(g, 3, 3, c, 2, 1);
-        px(g, 11, 9, c, 3, 2);
-        px(g, 3, 11, c, 3, 2);
-        px(g, 11, 2, c, 2, 3);
-        px(g, 9, 4, c, 2, 2);
-        px(g, 7, 11, c, 2, 3);
-        px(g, 2, 1, rim, 2, 1);
-        px(g, 11, 1, rim, 2, 1);
-      }
-    }),
-  );
+  crackSpritesCache = buildCrackTextures();
 }
 
 // ============================================================================
@@ -716,26 +863,66 @@ function drawStrataBlendEdge(
 }
 
 // ============================================================================
-// 関節分離キャラクター描画（prototype/terraria-world-prototype.html 準拠・1.8倍＝51.3px）
+// 関節分離キャラクター描画（幅2×高さ3ブロック準拠：実幅~28.3px × 全高~52.7px）
 // ============================================================================
 
-const CHAR_SCALE = 1.8; // ローカル高さ 28.5 × 1.8 = 51.3px (PHYSICS.PLAYER_H)
-const CHAR_FOOT_OFFSET_Y = 19; // 足元 y = 1 + 9.5 = 10.5 → 10.5 * 1.8 = 18.9 ≈ 19px
+const CHAR_SCALE = 1.85; // ローカル高さ 28.5 × 1.85 = 52.7px（3ブロック通路54pxに綺麗に収まる）
+const CHAR_FOOT_OFFSET_Y = 10.5 * CHAR_SCALE; // 足元 y = 1 + 9.5 = 10.5 → footY にピタッと接地
 
-function drawLimb(
+function drawArmLimb(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   angle: number,
   w: number,
   h: number,
-  color: string,
+  sleeveColor: string,
+  armColor: string,
+  isGhost: boolean,
 ): void {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
-  ctx.fillStyle = color;
-  ctx.fillRect(-w / 2, 0, w, h);
+  if (isGhost) {
+    ctx.fillStyle = armColor;
+    ctx.fillRect(-w / 2, 0, w, h);
+  } else {
+    ctx.fillStyle = sleeveColor;
+    ctx.fillRect(-w / 2, 0, w, 3.6);
+    ctx.fillStyle = armColor;
+    ctx.fillRect(-w / 2, 3.6, w, h - 3.6);
+  }
+  ctx.restore();
+}
+
+function drawLegLimb(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  w: number,
+  h: number,
+  pantsColor: string,
+  bootColor: string,
+  bootToeColor: string,
+  isGhost: boolean,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  if (isGhost) {
+    ctx.fillStyle = pantsColor;
+    ctx.fillRect(-w / 2, 0, w, h);
+  } else {
+    // 太めのズボン
+    ctx.fillStyle = pantsColor;
+    ctx.fillRect(-w / 2, 0, w, h - 2.7);
+    // 暗い鉱夫ブーツ先端（つま先を少し前へ張り出して接地感を強化）
+    ctx.fillStyle = bootColor;
+    ctx.fillRect(-w / 2, h - 3.0, w + 0.6, 3.0);
+    ctx.fillStyle = bootToeColor;
+    ctx.fillRect(-w / 2 + 0.8, h - 2.6, w - 0.8, 1.0);
+  }
   ctx.restore();
 }
 
@@ -747,11 +934,11 @@ function drawHeldItem(ctx: CanvasRenderingContext2D, p: PlayerState, heldItem?: 
         ? "#b9c8d6"
         : (METAL_BY_ID[p.pickaxe.headMetal]?.color ?? "#b9c8d6");
     ctx.fillStyle = handleCol;
-    ctx.fillRect(0, 6, 10, 2);
+    ctx.fillRect(-0.4, 6.2, 10.8, 2.0);
     ctx.fillStyle = headCol;
-    ctx.fillRect(8, 2.5, 2.8, 8.5);
-    ctx.fillStyle = "rgba(255,255,255,0.32)";
-    ctx.fillRect(8.4, 3, 1, 7.5);
+    ctx.fillRect(8.4, 2.4, 3.0, 9.0);
+    ctx.fillStyle = "rgba(255,255,255,0.34)";
+    ctx.fillRect(8.9, 2.9, 1.0, 8.0);
     return;
   }
 
@@ -763,11 +950,11 @@ function drawHeldItem(ctx: CanvasRenderingContext2D, p: PlayerState, heldItem?: 
     const mid = vis?.mid ?? fallback?.[0] ?? "#697487";
     const hi = vis?.hi ?? "#9aa6ba";
     ctx.fillStyle = edge;
-    ctx.fillRect(1, 5, 5, 5);
+    ctx.fillRect(1, 5, 5.2, 5.2);
     ctx.fillStyle = mid;
-    ctx.fillRect(1.8, 5.8, 3.4, 3.4);
+    ctx.fillRect(1.8, 5.8, 3.6, 3.6);
     ctx.fillStyle = rock === "grass" ? "#5ea844" : hi;
-    ctx.fillRect(1.8, 5.8, 3.4, 1.1);
+    ctx.fillRect(1.8, 5.8, 3.6, 1.2);
     return;
   }
 
@@ -779,13 +966,13 @@ function drawHeldItem(ctx: CanvasRenderingContext2D, p: PlayerState, heldItem?: 
     const c2 = pal?.[2] ?? oreDef?.primaryColors[2] ?? "#d4e0eb";
     const c3 = pal?.[3] ?? "#ffffff";
     ctx.fillStyle = c0;
-    ctx.fillRect(1, 5, 5, 5);
+    ctx.fillRect(1, 5, 5.2, 5.2);
     ctx.fillStyle = c1;
-    ctx.fillRect(1.8, 5.8, 3.4, 3.4);
+    ctx.fillRect(1.8, 5.8, 3.6, 3.6);
     ctx.fillStyle = c2;
-    ctx.fillRect(2, 5.8, 2, 1.4);
+    ctx.fillRect(2, 5.8, 2.1, 1.4);
     ctx.fillStyle = c3;
-    ctx.fillRect(2, 6, 1, 1);
+    ctx.fillRect(2.1, 6, 1, 1);
     return;
   }
 
@@ -794,12 +981,12 @@ function drawHeldItem(ctx: CanvasRenderingContext2D, p: PlayerState, heldItem?: 
     const main = tree?.trunkColors[0] ?? "#8a623b";
     const grain = tree?.trunkColors[1] ?? "#4a2e1b";
     ctx.fillStyle = grain;
-    ctx.fillRect(1, 5, 5, 5);
+    ctx.fillRect(1, 5, 5.2, 5.2);
     ctx.fillStyle = main;
-    ctx.fillRect(1.6, 5.6, 3.8, 3.8);
+    ctx.fillRect(1.6, 5.6, 4.0, 4.0);
     ctx.fillStyle = grain;
-    ctx.fillRect(1.6, 6.8, 3.8, 0.8);
-    ctx.fillRect(3.2, 8.0, 1.4, 0.8);
+    ctx.fillRect(1.6, 6.9, 4.0, 0.8);
+    ctx.fillRect(3.2, 8.1, 1.5, 0.8);
   }
 }
 
@@ -883,48 +1070,106 @@ function drawCharacter(
   ctx.scale(facing * CHAR_SCALE, CHAR_SCALE);
   ctx.rotate(lean);
 
-  const cLegBack = isGhost ? "#7ec8ff" : "#3a4a63";
+  const cLegBack = isGhost ? "#7ec8ff" : "#384861";
   const cLegFront = isGhost ? "#9ee0ff" : "#4f6587";
+  const cBootBack = isGhost ? "#7ec8ff" : "#1f1814";
+  const cBootFront = isGhost ? "#9ee0ff" : "#2b211b";
   const cArmBack = isGhost ? "#7ec8ff" : "#c48342";
   const cArmFront = isGhost ? "#9ee0ff" : "#e6a55e";
+  const cSleeveBack = isGhost ? "#7ec8ff" : "#9c5a21";
+  const cSleeveFront = isGhost ? "#9ee0ff" : "#b86d2c";
   const cBody = isGhost ? "#8cd6ff" : "#cf7f38";
+  const cPack = isGhost ? "#7ec8ff" : "#5c3b22";
   const cHead = isGhost ? "#b8ebff" : "#f5d2ae";
   const cHair = isGhost ? "#7ec8ff" : "#4a3220";
   const cHelmet = isGhost ? "#7ec8ff" : "#c97b2c";
+  const cHelmetBrim = isGhost ? "#7ec8ff" : "#a35e1d";
 
-  // 1) 奥の脚
-  drawLimb(ctx, -1, 1, legB, 3.5, 9.5, cLegBack);
-  // 2) 奥の腕
-  drawLimb(ctx, -1, -7, armBack, 3.0, 8.5, cArmBack);
-  // 3) 胴体＋ベルト
+  // 1) 奥の脚（w=4.6, h=9.5 ＋ 暗いブーツ先端）
+  drawLegLimb(ctx, -2.2, 1, legB, 4.6, 9.5, cLegBack, cBootBack, "#302620", isGhost);
+
+  // 2) 奥の腕（肩幅に合わせて太めに）
+  drawArmLimb(ctx, -2.5, -7, armBack, 3.8, 8.5, cSleeveBack, cArmBack, isGhost);
+
+  // 3) 背負い鉱夫パック ＋ 胴体（幅12＝描画~22px）＋ 肩・ベルト
+  // 背中側の鉱夫パック（x=-8.5, w=3.5）
+  ctx.fillStyle = cPack;
+  ctx.fillRect(-8.5, -7.2, 3.5, 7.8);
+  if (!isGhost) {
+    ctx.fillStyle = "#362112";
+    ctx.fillRect(-8.5, -7.2, 0.9, 7.8);
+    ctx.fillRect(-8.5, -0.4, 3.5, 1.0);
+    // パック上部のロール布・留め具
+    ctx.fillStyle = "#8a6946";
+    ctx.fillRect(-8.2, -8.0, 2.9, 1.5);
+    ctx.fillStyle = "#e0ae48";
+    ctx.fillRect(-7.2, -4.4, 1.4, 1.2);
+  }
+  // 胴体本体（12×10）＋肩幅強調
   ctx.fillStyle = cBody;
-  ctx.fillRect(-4, -8, 8, 10);
+  ctx.fillRect(-6, -8, 12, 10);
   if (!isGhost) {
+    // 背中側の陰影と肩の立体ハイライト
+    ctx.fillStyle = "#a86226";
+    ctx.fillRect(-6, -8, 2.2, 10);
+    ctx.fillStyle = "#e39b54";
+    ctx.fillRect(-5, -8, 10.5, 1.6);
+    // サスペンダー（リュック肩紐）
+    ctx.fillStyle = "#5c3b22";
+    ctx.fillRect(-3.4, -8, 1.5, 7);
+    ctx.fillRect(2.0, -8, 1.5, 7);
+    // ベルト＋真鍮バックル
     ctx.fillStyle = "#47301d";
-    ctx.fillRect(-4, -1, 8, 2);
+    ctx.fillRect(-6, -1, 12, 2.2);
+    ctx.fillStyle = "#e6b84c";
+    ctx.fillRect(0.6, -1, 2.4, 2.2);
   }
-  // 4) 手前の脚
-  drawLimb(ctx, 1, 1, legA, 3.5, 9.5, cLegFront);
-  // 5) 頭・ヘルメット＋ヘッドランプ/髪・目
+
+  // 4) 手前の脚（w=4.6, h=9.5 ＋ 暗いブーツ先端）
+  drawLegLimb(ctx, 2.2, 1, legA, 4.6, 9.5, cLegFront, cBootFront, "#45362c", isGhost);
+
+  // 5) しっかりした頭部（10×9）・つば広ヘルメット（12×3.5）・ヘッドランプ・目
   ctx.fillStyle = cHead;
-  ctx.fillRect(-4, -17, 8, 9);
-  ctx.fillStyle = cHair;
-  ctx.fillRect(-5, -16, 2, 4);
-  ctx.fillStyle = cHelmet;
-  ctx.fillRect(-5, -18, 10, 3);
+  ctx.fillRect(-5, -16.5, 10, 9);
   if (!isGhost) {
-    ctx.fillStyle = "#fff3b0";
-    ctx.fillRect(2, -17, 2, 2);
-    ctx.fillStyle = "#1b1b1b";
-    ctx.fillRect(1, -14, 2, 2);
+    // あご・首元の柔らかい影
+    ctx.fillStyle = "#d9ae84";
+    ctx.fillRect(-5, -8.5, 10, 1.0);
   }
+  ctx.fillStyle = cHair;
+  ctx.fillRect(-5.6, -15.0, 2.3, 4.8);
+  // つば広ヘルメット本体＋つば
+  ctx.fillStyle = cHelmet;
+  ctx.fillRect(-5.5, -18.0, 11.0, 2.4);
+  ctx.fillStyle = cHelmetBrim;
+  ctx.fillRect(-5.8, -16.0, 12.4, 1.5);
+  if (!isGhost) {
+    ctx.fillStyle = "#eba54b";
+    ctx.fillRect(-4.5, -18.0, 8.2, 0.9);
+    // ヘッドランプ（ハウジング＋明発光レンズ）
+    ctx.fillStyle = "#323946";
+    ctx.fillRect(3.8, -17.4, 2.6, 2.1);
+    ctx.fillStyle = "#fff3b0";
+    ctx.fillRect(5.0, -17.1, 1.8, 1.5);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(5.6, -16.8, 0.9, 0.8);
+    // 目
+    ctx.fillStyle = "#1b1b1b";
+    ctx.fillRect(2.0, -13.2, 2.0, 2.2);
+  }
+
   // 6) 手前の腕＋手持ちアイテム
   ctx.save();
-  ctx.translate(1, -7);
+  ctx.translate(2.0, -7);
   ctx.rotate(armFront);
-  ctx.fillStyle = cArmFront;
-  ctx.fillRect(-1.5, 0, 3.0, 8.5);
-  if (!isGhost) {
+  if (isGhost) {
+    ctx.fillStyle = cArmFront;
+    ctx.fillRect(-1.9, 0, 3.8, 8.5);
+  } else {
+    ctx.fillStyle = cSleeveFront;
+    ctx.fillRect(-1.9, 0, 3.8, 3.6);
+    ctx.fillStyle = cArmFront;
+    ctx.fillRect(-1.9, 3.6, 3.8, 4.9);
     drawHeldItem(ctx, p, heldItem);
   }
   ctx.restore();
@@ -1007,19 +1252,10 @@ export function renderWorld(
   const camXi = Math.floor(camX);
   const camYi = Math.floor(camY);
 
-  // 空と地下背景（カメラ深度に応じて自然に暗く馴染む）
+  // 空と地下背景（viewH 変化時のみ生成するキャッシュグラデーション）
   const camCenterTy = (camYi + viewH * 0.5) / BLOCK_PX;
   const undergroundT = Math.max(0, Math.min(1, (camCenterTy - state.baseSurfaceY - 2) / 14));
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, viewH);
-  if (undergroundT >= 0.95) {
-    skyGrad.addColorStop(0, "#0b0e16");
-    skyGrad.addColorStop(1, "#05070c");
-  } else {
-    skyGrad.addColorStop(0, undergroundT > 0.45 ? "#213652" : "#4c91c7");
-    skyGrad.addColorStop(0.55, undergroundT > 0.45 ? "#2c4663" : "#9bd0eb");
-    skyGrad.addColorStop(1, "#181c26");
-  }
-  ctx.fillStyle = skyGrad;
+  ctx.fillStyle = getSkyGradient(ctx, viewH, undergroundT);
   ctx.fillRect(0, 0, viewW, viewH);
 
   const startTx = Math.max(0, Math.floor(camXi / BLOCK_PX) - 1);
@@ -1065,13 +1301,10 @@ export function renderWorld(
         pTy,
         Math.max(0, furnaceGroundY - 1),
       );
-  const getLight = (tx: number, ty: number): number => {
-    if (!lightField) return 1.0;
-    const lx = tx - lightField.minTx;
-    const ly = ty - lightField.minTy;
-    if (lx < 0 || lx >= lightField.lw || ly < 0 || ly >= lightField.lh) return 0;
-    return lightField.data[ly * lightField.lw + lx];
-  };
+  const lfData = lightField ? lightField.data : null;
+  const lfMinTx = lightField ? lightField.minTx : 0;
+  const lfMinTy = lightField ? lightField.minTy : 0;
+  const lfW = lightField ? lightField.lw : 0;
 
   // 1) 木の描画（地表の背景レイヤー・2倍高の大木に合わせてカリング範囲を拡張）
   for (const tree of state.trees) {
@@ -1084,14 +1317,15 @@ export function renderWorld(
   const bwStone = backwallStoneCache!;
   for (let ty = startTy; ty <= endTy; ty++) {
     const sy = ty * BLOCK_PX - camYi;
+    const rowOff = ty * w;
+    const lightRowOff = lfData ? (ty - lfMinTy) * lfW - lfMinTx : 0;
     for (let tx = startTx; tx <= endTx; tx++) {
-      const lv = getLight(tx, ty);
-      if (lv <= 0.03) continue; // 完全暗闇タイルは描画スキップして高速化
+      if (lfData && lfData[lightRowOff + tx] <= 0.03) continue; // 完全暗闇タイルは即スキップ
 
       const bw = getBackwallAt(state, tx, ty);
       if (bw === "none") continue;
 
-      const tile = tiles[ty * w + tx];
+      const tile = tiles[rowOff + tx];
       // 固体タイルでも、周囲4近傍に空気がなければ完全に隠れるのでスキップ
       if (
         tile.rock !== "air" &&
@@ -1146,7 +1380,7 @@ export function renderWorld(
   drawStation(state.furnaceTx, furnaceGroundY, "石のかまど [F]", "#4e545e", "#f7a93b", true);
   drawStation(state.anvilTx, anvilGroundY, "金床 [F]", "#353b45", "#9aa4b2", false);
 
-  // 4) 固体タイル・オートタイル・地層ブレンド・鉱石4階調・3段階ヒビ割れ
+  // 4) 固体タイル・オートタイル・地層ブレンド・鉱石4階調
   const rockTex = rockTextureCache!;
   const cracks = crackSpritesCache!;
   const E = 2; // 露出面外周輪郭の太さ
@@ -1156,13 +1390,14 @@ export function renderWorld(
   for (let ty = startTy; ty <= endTy; ty++) {
     const sy = ty * BLOCK_PX - camYi;
     const rowOff = ty * w;
+    const lightRowOff = lfData ? (ty - lfMinTy) * lfW - lfMinTx : 0;
 
     for (let tx = startTx; tx <= endTx; tx++) {
+      const lv = lfData ? lfData[lightRowOff + tx] : 1.0;
+      if (lv <= 0.03) continue; // 完全暗闇は後段で #05070c 一括ランレングス塗りつぶし
+
       const tile = tiles[rowOff + tx];
       if (tile.rock === "air") continue;
-
-      const lv = getLight(tx, ty);
-      if (lv <= 0.03) continue; // 完全暗闇は後段で #05070c 一括塗りつぶし（ネタバレ防止＋高速化）
 
       const sx = tx * BLOCK_PX - camXi;
       const rock = tile.rock;
@@ -1311,17 +1546,11 @@ export function renderWorld(
         if (bl) ctx.fillRect(sx + 1, sy + BLOCK_PX - 4, 3, 3);
       }
 
-      // 4-f) ブロック破損ヒビ割れ（破壊中の1タイルだけ3段階表示。離すと即消滅）
-      if (activeMining && activeMining.tx === tx && activeMining.ty === ty && activeMining.progress > 0.05) {
-        const stage = activeMining.progress >= 0.72 ? 2 : activeMining.progress >= 0.38 ? 1 : 0;
-        ctx.drawImage(cracks[stage], sx, sy, BLOCK_PX, BLOCK_PX);
-      }
-
       if (hasCornerCut) {
         ctx.restore();
       }
 
-      // 4-g) 草付き土の露出上面に小さな草葉ドット（sy - 2 〜 -4）
+      // 4-f) 草付き土の露出上面に小さな草葉ドット（sy - 2 〜 -4）
       if (rock === "grass" && !up) {
         const gx1 = 3 + (hash % 4);
         const gx2 = 9 + ((hash >> 2) % 4);
@@ -1344,33 +1573,66 @@ export function renderWorld(
   for (let ty = startTy; ty <= endTy; ty++) {
     const sy = ty * BLOCK_PX - camYi;
     const rowOff = ty * w;
+    const lightRowOff = lfData ? (ty - lfMinTy) * lfW - lfMinTx : 0;
     for (let tx = startTx; tx <= endTx; tx++) {
+      if (lfData && lfData[lightRowOff + tx] <= 0.03) continue; // 完全暗闇スキップ
       const tile = tiles[rowOff + tx];
       if (tile.rock !== "air" || tile.water === undefined || tile.water < 0.025) continue;
-      if (!fullbright && getLight(tx, ty) <= 0.03) continue;
       const sx = tx * BLOCK_PX - camXi;
       drawContinuousLiquid(ctx, state, tx, ty, sx, sy, sec);
     }
   }
 
-  // 5) 地下深度ライティングの暗闇オーバーレイ（全灯デバッグ時はスキップして全層・鉱脈を確認可能に）
-  if (!fullbright) {
+  // 5) 地下深度ライティングの暗闇オーバーレイ（LUT参照＋水平ランレングス結合でゼロ文字列生成・描画コール激減）
+  if (!fullbright && lfData) {
+    const SKIP_KEY = 256;
+    const PITCH_BLACK_KEY = -1;
     for (let ty = startTy; ty <= endTy; ty++) {
       const sy = ty * BLOCK_PX - camYi;
-      for (let tx = startTx; tx <= endTx; tx++) {
-        const lv = getLight(tx, ty);
-        if (lv >= 0.99) continue;
+      const lightRowOff = (ty - lfMinTy) * lfW - lfMinTx;
+      let runStartTx = startTx;
+      let runKey = SKIP_KEY;
 
-        const sx = tx * BLOCK_PX - camXi;
-        if (lv <= 0.03) {
-          ctx.fillStyle = "#05070c";
-          ctx.fillRect(sx, sy, BLOCK_PX, BLOCK_PX);
-        } else {
-          const alpha = Math.pow(1 - lv, 1.15) * 0.96;
-          ctx.fillStyle = `rgba(5, 7, 12, ${alpha.toFixed(3)})`;
-          ctx.fillRect(sx, sy, BLOCK_PX, BLOCK_PX);
+      for (let tx = startTx; tx <= endTx; tx++) {
+        const lv = lfData[lightRowOff + tx];
+        const key =
+          lv >= 0.99
+            ? SKIP_KEY
+            : lv <= 0.03
+              ? PITCH_BLACK_KEY
+              : Math.max(0, Math.min(255, (lv * 255 + 0.5) | 0));
+
+        if (key !== runKey) {
+          if (runKey !== SKIP_KEY) {
+            ctx.fillStyle = runKey === PITCH_BLACK_KEY ? "#05070c" : DARK_FILL_LUT[runKey];
+            ctx.fillRect(runStartTx * BLOCK_PX - camXi, sy, (tx - runStartTx) * BLOCK_PX, BLOCK_PX);
+          }
+          runStartTx = tx;
+          runKey = key;
         }
       }
+      if (runKey !== SKIP_KEY) {
+        ctx.fillStyle = runKey === PITCH_BLACK_KEY ? "#05070c" : DARK_FILL_LUT[runKey];
+        ctx.fillRect(runStartTx * BLOCK_PX - camXi, sy, (endTx + 1 - runStartTx) * BLOCK_PX, BLOCK_PX);
+      }
+    }
+  }
+
+  // 5.5) 高コントラスト3段階ヒビ割れ（暗闇オーバーレイ直後に破壊中1タイル限定で描画・離すと即消滅）
+  if (
+    activeMining &&
+    activeMining.progress > 0.03 &&
+    activeMining.tx >= startTx &&
+    activeMining.tx <= endTx &&
+    activeMining.ty >= startTy &&
+    activeMining.ty <= endTy
+  ) {
+    const mTile = tiles[activeMining.ty * w + activeMining.tx];
+    if (mTile.rock !== "air") {
+      const sx = activeMining.tx * BLOCK_PX - camXi;
+      const sy = activeMining.ty * BLOCK_PX - camYi;
+      const stage = activeMining.progress >= 0.68 ? 2 : activeMining.progress >= 0.36 ? 1 : 0;
+      ctx.drawImage(cracks[stage], sx, sy, BLOCK_PX, BLOCK_PX);
     }
   }
 

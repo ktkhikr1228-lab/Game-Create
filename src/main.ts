@@ -766,7 +766,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
           const isCoal = id === "coal";
           const preview = getSmeltPreview(id, count, 1);
           const detail = isCoal
-            ? "（燃料：かまど・将来の鋼用）"
+            ? "燃料素材（v0.11で消費実装予定）"
             : preview.canSmelt
               ? `→ ${preview.metalName} ×${preview.metalAmount}`
               : `（${preview.reason}）`;
@@ -814,9 +814,9 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       </div>
       <div class="inv-sec-title">
         <span>石のかまど（T1：銅・錫の精錬）</span>
-        <span class="fuel-badge ${coalCount > 0 ? "has-fuel" : ""}" title="かまど燃料・将来の鋼製錬用">
+        <span class="fuel-badge ${coalCount > 0 ? "has-fuel" : ""}" title="v0.11で燃料消費・鋼製錬を実装予定">
           <img class="px-icon" src="${getOreIcon("coal")}" alt="石炭" />
-          <span>燃料：石炭 ×${coalCount}</span>
+          <span>石炭 ×${coalCount}（v0.11 燃料・鋼用）</span>
         </span>
       </div>
       ${oreRows}
@@ -876,7 +876,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
             const preview = getSmeltPreview(id, 1, 1);
             const note =
               id === "coal"
-                ? "燃料（かまど・将来の鋼用）"
+                ? "燃料素材（v0.11で消費実装予定）"
                 : preview.canSmelt
                   ? `T1精錬可 → ${preview.metalName}`
                   : ore?.metal
@@ -1361,14 +1361,22 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       }
 
       case "mid": {
-        const deepWorld = state.height >= 120;
-        warpToUndergroundBand(deepWorld ? 28 : 18, deepWorld ? 52 : 32, deepWorld ? 38 : 24, "中層");
+        if (state.height >= 160) {
+          warpToUndergroundBand(32, 60, 46, "中層");
+        } else {
+          const deepWorld = state.height >= 120;
+          warpToUndergroundBand(deepWorld ? 28 : 18, deepWorld ? 52 : 32, deepWorld ? 38 : 24, "中層");
+        }
         break;
       }
 
       case "deep": {
-        const deepWorld = state.height >= 120;
-        warpToUndergroundBand(deepWorld ? 60 : 38, deepWorld ? 90 : 56, deepWorld ? 74 : 46, "深層");
+        if (state.height >= 160) {
+          warpToUndergroundBand(68, 108, 86, "深層");
+        } else {
+          const deepWorld = state.height >= 120;
+          warpToUndergroundBand(deepWorld ? 60 : 38, deepWorld ? 90 : 56, deepWorld ? 74 : 46, "深層");
+        }
         break;
       }
     }
@@ -2012,6 +2020,9 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   let acc = 0;
   let waterAcc = 0;
   let waterParity = 0;
+  let prevInWater = state.player.inWater;
+  let lastSwimHintAt = -Infinity;
+  const SWIM_HINT_COOLDOWN_MS = 20_000;
 
   function loop(now: number): void {
     if (!alive) return;
@@ -2080,6 +2091,14 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
         );
 
         const p = state.player;
+        if (!prevInWater && p.inWater) {
+          if (now - lastSwimHintAt >= SWIM_HINT_COOLDOWN_MS) {
+            lastSwimHintAt = now;
+            showToast("水中：Space 長押しで泳いで浮上", 2800);
+          }
+        }
+        prevInWater = p.inWater;
+
         if (ev.dashed) {
           spawnMotionParticles(p.x + PHYSICS.PLAYER_W / 2, p.y + PHYSICS.PLAYER_H - 4, "#d9e8ff", -25, 5);
         }
