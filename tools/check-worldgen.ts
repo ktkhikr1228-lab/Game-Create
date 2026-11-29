@@ -20,6 +20,7 @@ interface Row {
   caveEndDepth: number;
   ok: boolean;
   why: string;
+  gen: any;
 }
 
 const rows: Row[] = [];
@@ -68,6 +69,7 @@ for (let i = 0; i < N; i++) {
     caveEndDepth: deepest,
     ok,
     why: why.join(" "),
+    gen: w.genInfo,
   });
 }
 
@@ -80,9 +82,20 @@ const dists = rows.map((r) => r.mouthDist).sort((a, b) => a - b);
 console.log(`スポーンから入口まで: 最小 ${dists[0]} / 中央 ${dists[Math.floor(N / 2)]} / 最大 ${dists[N - 1]} マス`);
 const reliefs = rows.map((r) => r.surfMax - r.surfMin).sort((a, b) => a - b);
 console.log(`地表の高低差: 最小 ${reliefs[0]} / 中央 ${reliefs[Math.floor(N / 2)]} / 最大 ${reliefs[N - 1]} マス`);
+const gi = rows.map((r) => r.gen);
+console.log(`バイオームの並び: 標準 ${gi.filter((g) => !g.mirrored).length} / 反転 ${gi.filter((g) => g.mirrored).length}`);
+const tk: Record<string, number> = {};
+for (const g of gi) for (const t of g.terrain) tk[t] = (tk[t] ?? 0) + 1;
+console.log(`地形タイプの区間数: ${JSON.stringify(tk)}`);
+const hist = (f: (g: any) => number) => { const h: Record<number, number> = {}; for (const g of gi) h[f(g)] = (h[f(g)] ?? 0) + 1; return JSON.stringify(h); };
+console.log(`裂け目の数: ${hist((g) => g.chasms)}`);
+console.log(`地表から入れる別の洞窟の口: ${hist((g) => g.surfaceEntrances)}`);
+const dens: Record<string, number> = {};
+for (const g of gi) dens[g.caveDensity] = (dens[g.caveDensity] ?? 0) + 1;
+console.log(`洞窟の密度: ${JSON.stringify(dens)}`);
 const sigs = new Set(rows.map((r) => `${r.side}${r.dir}${r.kind}${r.mouthDist}`));
 console.log(`入口の (側,向き,形,距離) の組み合わせ: ${sigs.size} 種類 / ${N}`);
 console.log("--- 例 ---");
-for (const r of rows.slice(0, 12)) console.log(JSON.stringify(r));
+for (const r of rows.slice(0, 6)) console.log(JSON.stringify(r));
 for (const r of rows.filter((r) => !r.ok).slice(0, 20)) console.log("FAIL", JSON.stringify(r));
 process.exit(fails ? 1 : 0);

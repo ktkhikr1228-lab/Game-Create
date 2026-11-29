@@ -143,6 +143,14 @@ export interface WorldState {
   /** 序盤洞窟が入口から伸びる向き（+1=右 / -1=左） */
   starterCaveDir?: 1 | -1;
   starterCaveKind?: StarterEntranceKind;
+  /** 生成時の特徴（デバッグ・検証用）：バイオーム反転、地域ごとの地形タイプ、裂け目の数、地表から入れる洞窟の口の数、洞窟の密度 */
+  genInfo?: {
+    mirrored: boolean;
+    terrain: string[];
+    chasms: number;
+    surfaceEntrances: number;
+    caveDensity: string;
+  };
   player: PlayerState;
   inventory: Inventory;
   discoveredOres: string[];

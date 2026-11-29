@@ -231,11 +231,20 @@ function createEmptyInventory(): Inventory {
   };
 }
 
+/** 地域ごとの地形タイプ */
+type TerrainKind = "plains" | "hills" | "rugged" | "mountain" | "mesa";
+
 export function generateWorld(seed: number, width = 320, height = 168): WorldState {
   const rng = new SeededRng(seed);
   const baseSurfaceY = 40;
-  // スポーン位置もシードで左右に揺らす（町は town_plains の中に収まる範囲）
-  const spawnTx = Math.floor(width * 0.48) + rng.int(-10, 10);
+  // ワールドの向き：半分のシードでバイオームの並び（湿地・川〜森・高地）が左右反転する
+  const mirrored = rng.next() < 0.5;
+  /** 標準の並び（左＝湿地、右＝高地）での列 u を、このワールドの列へ（反転時は鏡写し） */
+  const M = (u: number) => (mirrored ? width - 1 - u : u);
+  /** 標準の並びでの範囲 [a, b] を、このワールドでの [min, max] に */
+  const MR = (a: number, b: number): [number, number] => (mirrored ? [width - 1 - b, width - 1 - a] : [a, b]);
+  // スポーン位置もシードで揺らす（町は town_plains の中に収まる範囲）
+  const spawnTx = M(Math.floor(width * 0.48) + rng.int(-14, 14));
   const furnaceTx = spawnTx - 3;
   const anvilTx = spawnTx + 3;
   const townMinTx = spawnTx - 8;
@@ -243,8 +252,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
 
   // 0) 序盤洞窟の入口計画（シードごとに 入口の側・町からの距離・入口の形・洞窟の伸びる向き が変わる）
   // 地表の起伏・丘・入口は水盆（川・湿地池・森の泉）の予定範囲とは重ねない
-  const featureMinTx = Math.ceil(width * 0.34) + 4;
-  const featureMaxTx = Math.floor(width * 0.74) - 8;
+  const [featureMinTx, featureMaxTx] = MR(Math.ceil(width * 0.34) + 4, Math.floor(width * 0.74) - 8);
   const entranceRoll = rng.next();
   let entranceKind: StarterEntranceKind =
     entranceRoll < 0.4 ? "ramp" : entranceRoll < 0.7 ? "hillside" : "sinkhole";
@@ -263,11 +271,16 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   const hillLen = entranceKind === "hillside" ? hillRise * 2 + hillPlateau : 0;
 
   // 水盆の予定範囲（実際の位置はこの中で決まる）と、その下を潜るのに必要な床の深さ（保守的な見積もり）
-  const predictedBasinZones = [
-    { min: 9, max: Math.ceil(width * 0.18) + 1, req: 58 },
-    { min: Math.floor(width * 0.18) - 1, max: Math.floor(width * 0.34), req: 66 },
-    { min: Math.floor(width * 0.74) - 4, max: Math.floor(width * 0.82), req: 58 },
-  ];
+  const predictedBasinZones = (
+    [
+      [9, Math.ceil(width * 0.18) + 1, 58],
+      [Math.floor(width * 0.18) - 1, Math.floor(width * 0.34), 66],
+      [Math.floor(width * 0.74) - 4, Math.floor(width * 0.82), 58],
+    ] as const
+  ).map(([a, b, req]) => {
+    const [min, max] = MR(a, b);
+    return { min, max, req };
+  });
   const hillMargin = entranceKind === "hillside" ? Math.ceil((hillRise + 6) / 2) * 2 + 2 : 0;
   // 向き d に洞窟を伸ばせる余裕（負なら足りない）：世界の端までの長さと、水盆の下へ潜る助走距離
   const dirSlack = (m: number, d: number) => {
@@ -331,27 +344,81 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   const phase1 = rng.next() * Math.PI * 2;
   const phase2 = rng.next() * Math.PI * 2;
   const phase3 = rng.next() * Math.PI * 2;
-  const ampScale = 0.6 + rng.next() * 1.6;
   const freqScale1 = 0.6 + rng.next() * 0.8;
   const freqScale2 = 0.6 + rng.next() * 0.8;
-  const reliefFeatures: { cx: number; h: number; w: number }[] = [];
-  const featureCount = rng.int(2, 5);
-  for (let i = 0; i < featureCount * 4 && reliefFeatures.length < featureCount; i++) {
-    const cx = rng.int(10, width - 11);
-    if (cx > townMinTx - 14 && cx < townMaxTx + 14) continue;
-    if (Math.abs(cx - mouthTx) < 18) continue;
-    // 丘（負＝高い）を多めに、浅い窪地も混ぜる
-    const h = rng.next() < 0.72 ? -rng.int(3, 9) : rng.int(2, 4);
-    reliefFeatures.push({ cx, h, w: rng.int(7, 18) });
+
+  // 地域ごとの地形タイプ：世界を幅40〜90の区間に分け、区間ごとに 平原／丘陵／起伏の激しい土地／山／台地 を割り当てる
+  const terrainKinds: TerrainKind[] = [];
+  const regionStarts: number[] = [];
+  const regionAmp: number[] = [];
+  const reliefFeatures: { cx: number; h: number; w: number; mesa?: boolean }[] = [];
+  const isFeatureBlocked = (cx: number, margin: number) =>
+    (cx > townMinTx - margin && cx < townMaxTx + margin) || Math.abs(cx - mouthTx) < margin + 4;
+  for (let start = 0; start < width; ) {
+    const len = rng.int(40, 90);
+    const roll = rng.next();
+    const kind: TerrainKind =
+      roll < 0.2 ? "plains" : roll < 0.45 ? "hills" : roll < 0.62 ? "rugged" : roll < 0.84 ? "mountain" : "mesa";
+    terrainKinds.push(kind);
+    regionStarts.push(start);
+    regionAmp.push(kind === "plains" ? 0.2 : kind === "hills" ? 1.0 : kind === "rugged" ? 2.4 : kind === "mountain" ? 0.9 : 0.4);
+    const end = Math.min(width - 1, start + len - 1);
+    const mid = Math.floor((start + end) / 2);
+    if (kind === "mountain") {
+      // 1〜2峰の山（高さ12〜24）
+      const peaks = rng.int(1, 2);
+      for (let p = 0; p < peaks; p++) {
+        const cx = rng.int(start + 6, Math.max(start + 6, end - 6));
+        if (isFeatureBlocked(cx, 22)) continue;
+        reliefFeatures.push({ cx, h: -rng.int(12, 24), w: rng.int(9, 17) });
+      }
+    } else if (kind === "mesa") {
+      // 台地：上が平らな高まり（高さ6〜12、幅18〜36）
+      const cx = mid + rng.int(-8, 8);
+      if (!isFeatureBlocked(cx, 26)) reliefFeatures.push({ cx, h: -rng.int(6, 12), w: rng.int(9, 18), mesa: true });
+    } else if (kind === "rugged") {
+      const n = rng.int(2, 4);
+      for (let p = 0; p < n; p++) {
+        const cx = rng.int(start, end);
+        if (isFeatureBlocked(cx, 16)) continue;
+        reliefFeatures.push({ cx, h: rng.next() < 0.6 ? -rng.int(4, 10) : rng.int(2, 5), w: rng.int(4, 9) });
+      }
+    } else if (kind === "hills") {
+      const n = rng.int(1, 2);
+      for (let p = 0; p < n; p++) {
+        const cx = rng.int(start, end);
+        if (isFeatureBlocked(cx, 16)) continue;
+        reliefFeatures.push({ cx, h: -rng.int(3, 8), w: rng.int(8, 16) });
+      }
+    }
+    start = end + 1;
   }
+  const ampAt = (tx: number): number => {
+    // 区間の境目10マスで滑らかに切り替える
+    let r = 0;
+    while (r + 1 < regionStarts.length && regionStarts[r + 1] <= tx) r++;
+    const next = r + 1 < regionStarts.length ? r + 1 : r;
+    const toNext = next !== r ? regionStarts[next] - tx : Infinity;
+    if (toNext <= 10) {
+      const t = smoothstep(10, 0, toNext) * 0.5;
+      return regionAmp[r] * (1 - t) + regionAmp[next] * t;
+    }
+    const fromStart = tx - regionStarts[r];
+    if (r > 0 && fromStart < 10) {
+      const t = 0.5 + smoothstep(0, 10, fromStart) * 0.5;
+      return regionAmp[r - 1] * (1 - t) + regionAmp[r] * t;
+    }
+    return regionAmp[r];
+  };
 
   const maxAllowedSy = Math.max(18, Math.min(height - 35, height - 123));
 
   for (let tx = 0; tx < width; tx++) {
-    const b = biomeAt(tx, width);
+    const u = M(tx);
+    const b = biomeAt(u, width);
     biomes.push(b);
 
-    const r = tx / width;
+    const r = u / width;
     // バイオームごとの標高傾向（+は低い地形、-は高い地形）
     const wetlandDip = 1.8 * (1 - smoothstep(0.14, 0.22, r));
     const riverBasin = 2.6 * Math.exp(-Math.pow((r - 0.255) / 0.085, 2));
@@ -364,10 +431,12 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       (Math.sin(tx * 0.055 * freqScale1 + phase1) * 1.45 +
         Math.cos(tx * 0.12 * freqScale2 + phase2) * 0.75 +
         Math.sin(tx * 0.23 + phase3) * 0.3) *
-      ampScale;
+      ampAt(tx);
     let relief = 0;
     for (const f of reliefFeatures) {
-      relief += f.h * Math.exp(-Math.pow((tx - f.cx) / f.w, 2));
+      const d = (tx - f.cx) / f.w;
+      // 台地は上が平らで縁が急な形、それ以外はなだらかな山形
+      relief += f.mesa ? f.h * (1 - smoothstep(0.8, 1.15, Math.abs(d))) : f.h * Math.exp(-d * d);
     }
 
     const distFromTown =
@@ -548,6 +617,15 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       rimY: baseSurfaceY,
       waterSurfaceY: baseSurfaceY + 1,
     });
+  }
+
+  // 反転ワールドでは水盆の位置も鏡写しにする
+  if (mirrored) {
+    for (const basin of waterBasins) {
+      const s0 = width - 1 - basin.endTx;
+      basin.endTx = width - 1 - basin.startTx;
+      basin.startTx = s0;
+    }
   }
 
   // 水盆の両岸と町〜洞窟入口を固定し、周囲地形の段差が1以下になるよう再平滑化
@@ -939,10 +1017,140 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     return false;
   };
 
+  // 3a') 地表の裂け目と、別の洞窟網（地表から入れる口を含む）。数・形・密度はシードごとに大きく変わる
+  // 町〜序盤洞窟入口の間の地表と、序盤洞窟のまわりには穴を開けない（序盤の道を壊さない）
+  const corridorPts = [
+    townMinTx - 6,
+    townMaxTx + 6,
+    mouthTx - caveDir * (padBefore + 3),
+    mouthTx + caveDir * (hillLen + 3),
+  ];
+  const corridorMin = Math.min(...corridorPts);
+  const corridorMax = Math.max(...corridorPts);
+  const nearBasin = (tx: number, margin: number) => {
+    for (const b of waterBasins) if (tx >= b.startTx - margin && tx <= b.endTx + margin) return true;
+    return false;
+  };
+  const surfaceOpenOk = (tx: number, margin: number) =>
+    tx > 6 && tx < width - 7 && (tx < corridorMin - margin || tx > corridorMax + margin) && !nearBasin(tx, margin);
+  const carveIfAllowed = (tx: number, ty: number) => {
+    if (tx < 3 || tx >= width - 3) return;
+    const depth = ty - surfaceY[tx];
+    if (depth >= 116) return;
+    if (tx >= townMinTx - 4 && tx <= townMaxTx + 4 && depth < 30) return;
+    if (tx >= corridorMin && tx <= corridorMax && depth < 6) return;
+    if (isNearStarterCave(tx, ty)) return;
+    carveAir(tx, ty);
+  };
+
+  // 裂け目（幅3〜7、深さ14〜34、壁はでこぼこ）
+  const chasmCount = [0, 0, 1, 1, 2, 3][rng.int(0, 5)];
+  let chasmsMade = 0;
+  for (let attempt = 0; attempt < 30 && chasmsMade < chasmCount; attempt++) {
+    const cx = rng.int(8, width - 9);
+    if (!surfaceOpenOk(cx, 8)) continue;
+    const w0 = rng.int(3, 7);
+    const depth = rng.int(14, 34);
+    let left = cx - Math.floor(w0 / 2);
+    let right = left + w0 - 1;
+    const top = Math.min(surfaceY[left], surfaceY[right]);
+    for (let d = 0; d <= depth; d++) {
+      const ty = top + d;
+      // 下ほど細く、壁は1マスずつ揺らぐ
+      if (d > 1 && rng.next() < 0.6) left += rng.int(-1, 1);
+      if (d > 1 && rng.next() < 0.6) right += rng.int(-1, 1);
+      if (d > depth * 0.4 && right - left > 1 && rng.next() < 0.35) {
+        if (rng.next() < 0.5) left++;
+        else right--;
+      }
+      if (right - left < 1) right = left + 1;
+      // 口は少し広がった漏斗形
+      const flare = d < 4 ? 4 - d : 0;
+      for (let tx = left - flare; tx <= right + flare; tx++) {
+        if (!surfaceOpenOk(tx, 4)) continue;
+        for (let yy = Math.min(ty, surfaceY[tx]); yy <= ty; yy++) carveIfAllowed(tx, yy);
+      }
+    }
+    chasmsMade++;
+  }
+
+  // 洞窟網（ミミズ状のトンネル）：密度は まばら／ふつう／穴だらけ
+  const densityRoll = rng.next();
+  const caveDensity = densityRoll < 0.3 ? "sparse" : densityRoll < 0.75 ? "normal" : "dense";
+  const wormCount =
+    caveDensity === "sparse" ? rng.int(1, 2) : caveDensity === "normal" ? rng.int(3, 5) : rng.int(6, 10);
+  const surfaceEntranceTarget = [0, 1, 1, 2, 2, 3, 4][rng.int(0, 6)];
+  let surfaceEntrances = 0;
+  const digWorm = (sx: number, sy: number, angle: number, length: number, fromSurface: boolean, branchBudget: number) => {
+    let x = sx;
+    let y = sy;
+    let a = angle;
+    let r = 1.3 + rng.next() * 1.2;
+    for (let step = 0; step < length; step++) {
+      const ix = Math.round(x);
+      const iy = Math.round(y);
+      if (ix < 4 || ix > width - 5) break;
+      const depth = iy - surfaceY[ix];
+      const ri = Math.ceil(r);
+      for (let dy = -ri; dy <= ri; dy++) {
+        for (let dx = -ri; dx <= ri; dx++) {
+          if (dx * dx + dy * dy > r * r) continue;
+          const tx = ix + dx;
+          const ty = iy + dy;
+          if (tx < 3 || tx >= width - 3 || ty < 2 || ty >= height - 3) continue;
+          // 地表の口以外では地表近く（深さ6未満）を削らない
+          if (!(fromSurface && step < 14) && ty - surfaceY[tx] < 6) continue;
+          if (fromSurface && step < 14 && !surfaceOpenOk(tx, 2)) continue;
+          carveIfAllowed(tx, ty);
+        }
+      }
+      // 向きのゆらぎ。浅すぎ・深すぎは跳ね返す
+      a += (rng.next() - 0.5) * 0.5;
+      if (!(fromSurface && step < 14) && depth < 10) a += Math.sin(a) < 0.2 ? 0.25 * Math.sign(Math.cos(a) || 1) : 0;
+      if (depth < 10 && Math.sin(a) < 0.25 && !(fromSurface && step < 14)) a = Math.atan2(0.6, Math.cos(a));
+      if (depth > 108 && Math.sin(a) > -0.2) a = Math.atan2(-0.6, Math.cos(a));
+      r = Math.max(1.1, Math.min(3.0, r + (rng.next() - 0.5) * 0.35));
+      x += Math.cos(a);
+      y += Math.sin(a) * 0.8;
+      if (branchBudget > 0 && step > 10 && rng.next() < 0.025) {
+        branchBudget--;
+        digWorm(x, y, a + (rng.next() < 0.5 ? 1 : -1) * (0.8 + rng.next() * 0.8), Math.floor(length * 0.5), false, 0);
+      }
+    }
+  };
+  for (let i = 0; i < wormCount; i++) {
+    const wantSurface = surfaceEntrances < surfaceEntranceTarget;
+    if (wantSurface) {
+      let placed = false;
+      for (let attempt = 0; attempt < 20 && !placed; attempt++) {
+        const cx = rng.int(8, width - 9);
+        if (!surfaceOpenOk(cx, 6)) continue;
+        const dir = rng.next() < 0.5 ? 1 : -1;
+        const angle = Math.atan2(1, dir * (0.3 + rng.next() * 0.9));
+        digWorm(cx, surfaceY[cx] - 1, angle, rng.int(60, 180), true, rng.int(0, 2));
+        surfaceEntrances++;
+        placed = true;
+      }
+      if (placed) continue;
+    }
+    const cx = rng.int(8, width - 9);
+    const cy = surfaceY[cx] + rng.int(18, 100);
+    digWorm(cx, cy, rng.next() * Math.PI * 2, rng.int(50, 160), false, rng.int(0, 3));
+  }
+  // 地表の口の数が足りなければ追加の短い口を掘る（地表から入れる洞窟の数をシードの目標どおりにする）
+  for (let attempt = 0; attempt < 30 && surfaceEntrances < surfaceEntranceTarget; attempt++) {
+    const cx = rng.int(8, width - 9);
+    if (!surfaceOpenOk(cx, 6)) continue;
+    const dir = rng.next() < 0.5 ? 1 : -1;
+    digWorm(cx, surfaceY[cx] - 1, Math.atan2(1, dir * (0.3 + rng.next() * 0.9)), rng.int(40, 90), true, 1);
+    surfaceEntrances++;
+  }
+
   // 3b) ワールド地下全体（深さ15〜112）に自然な小〜中規模の洞窟ポケット群を生成
   const pockets: { cx: number; cy: number; rx: number; ry: number }[] = [];
   const undergroundSpan = Math.max(40, height - baseSurfaceY);
-  const targetPockets = Math.max(18, Math.round((width * undergroundSpan) / 1150));
+  const pocketScale = caveDensity === "sparse" ? 0.6 : caveDensity === "dense" ? 1.35 : 1;
+  const targetPockets = Math.max(10, Math.round(((width * undergroundSpan) / 1150) * pocketScale));
 
   for (let attempt = 0; attempt < targetPockets * 6 && pockets.length < targetPockets; attempt++) {
     const cx = rng.int(12, width - 13);
@@ -1509,6 +1717,13 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     starterCaveMouthTx: mouthTx,
     starterCaveDir: caveDir,
     starterCaveKind: entranceKind,
+    genInfo: {
+      mirrored,
+      terrain: terrainKinds,
+      chasms: chasmsMade,
+      surfaceEntrances,
+      caveDensity,
+    },
     message: `${mouthSide > 0 ? "右" : "左"}の方に洞窟がある。鉱石を掘ろう（[F]工房 / [I]持ち物）`,
   };
 }
