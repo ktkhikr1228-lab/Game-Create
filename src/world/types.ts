@@ -123,6 +123,9 @@ export interface AlloyRecord {
   axes: Axes;
 }
 
+/** 序盤洞窟の入口の形：地表の坂道／丘の斜面の横穴／空に開いた縦穴 */
+export type StarterEntranceKind = "ramp" | "hillside" | "sinkhole";
+
 export interface WorldState {
   seed: number;
   width: number;
@@ -135,6 +138,11 @@ export interface WorldState {
   trees: TreeInstance[];
   furnaceTx: number;
   anvilTx: number;
+  /** 序盤洞窟の入口の列（シードごとに町の左右・距離が変わる。古いセーブには無い） */
+  starterCaveMouthTx?: number;
+  /** 序盤洞窟が入口から伸びる向き（+1=右 / -1=左） */
+  starterCaveDir?: 1 | -1;
+  starterCaveKind?: StarterEntranceKind;
   player: PlayerState;
   inventory: Inventory;
   discoveredOres: string[];

@@ -1412,11 +1412,18 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
 
       case "cave": {
         let mouthTx = Math.min(state.width - 6, state.anvilTx + 5);
-        for (let tx = state.anvilTx + 1; tx < Math.min(state.width - 5, state.anvilTx + 28); tx++) {
-          const sy = state.surfaceY[tx] ?? state.baseSurfaceY;
-          if (state.tiles[sy * state.width + tx].rock === "air") {
-            mouthTx = Math.max(2, tx - 1);
-            break;
+        if (state.starterCaveMouthTx !== undefined) {
+          // 入口の足場（洞窟の手前）に降ろす
+          const m = state.starterCaveMouthTx;
+          const back = -(state.starterCaveDir ?? (m > state.anvilTx ? 1 : -1));
+          mouthTx = Math.max(2, Math.min(state.width - 3, m + back * 2));
+        } else {
+          for (let tx = state.anvilTx + 1; tx < Math.min(state.width - 5, state.anvilTx + 28); tx++) {
+            const sy = state.surfaceY[tx] ?? state.baseSurfaceY;
+            if (state.tiles[sy * state.width + tx].rock === "air") {
+              mouthTx = Math.max(2, tx - 1);
+              break;
+            }
           }
         }
         teleportPlayerToTile(mouthTx, findSafeSurfaceFloorY(mouthTx), "序盤洞窟入口");
