@@ -768,6 +768,8 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   // るつぼ（銅・錫の合金 → 型に流してツルハシの先端 → 柄と組み立て）
   let crucibleSn = FIRST_ALLOY_SN_PCT;
   let crucibleTiers = 1;
+  /** 柄の木材の選択（工房を描き直しても保つ） */
+  let selectedHandle: TreeId | null = null;
 
   function renderCrucibleHtml(hasWood: boolean): string {
     const firstTime = !(state.alloyLog && state.alloyLog.length > 0);
@@ -871,7 +873,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     const woodSelect = woodOptions.length === 0
       ? `<span style="color:#9aa4b2;">木材が2本以上必要です</span>`
       : `<select id="craftWood" style="background:#11151d; color:#fff; border:1px solid #3c4659; padding:3px 6px; border-radius:4px;">
-          ${woodOptions.map((t) => `<option value="${t.id}">${t.nameJa}（所持${state.inventory.woods[t.id]} / ${t.handleRole}）</option>`).join("")}
+          ${woodOptions.map((t) => `<option value="${t.id}" ${t.id === selectedHandle ? "selected" : ""}>${t.nameJa}（所持${state.inventory.woods[t.id]} / ${t.handleRole}）</option>`).join("")}
          </select>`;
 
     const canCraftCopper = (state.inventory.metals.copper ?? 0) >= 6 && woodOptions.length > 0;
@@ -932,6 +934,13 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       renderWorkshop();
     });
 
+    const woodSel = document.getElementById("craftWood") as HTMLSelectElement | null;
+    if (woodSel) {
+      selectedHandle = woodSel.value as TreeId;
+      woodSel.addEventListener("change", () => {
+        selectedHandle = woodSel.value as TreeId;
+      });
+    }
     bindCrucibleEvents();
 
     document.getElementById("btnCloseWorkshop")!.addEventListener("click", () => {
