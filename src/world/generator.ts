@@ -184,13 +184,88 @@ function isStoneRock(rock: RockId): boolean {
   );
 }
 
-function biomeAt(tx: number, width: number): SurfaceBiomeId {
-  const r = tx / width;
-  if (r < 0.18) return "wetland";
-  if (r < 0.34) return "riverbank";
-  if (r < 0.62) return "town_plains";
-  if (r < 0.82) return "temperate_forest";
-  return "highland";
+/** バイオームの区間（左端〜右端の列） */
+interface BiomeSegment {
+  biome: SurfaceBiomeId;
+  start: number;
+  end: number;
+}
+
+/** スポーン（町の中心）と世界の端との最小距離 */
+const SPAWN_EDGE = 72;
+
+/** バイオームごとの最小幅（中に置く物が収まる幅） */
+const BIOME_MIN_W: Record<SurfaceBiomeId, number> = {
+  town_plains: 44,
+  riverbank: 34,
+  wetland: 22,
+  temperate_forest: 24,
+  highland: 20,
+};
+
+/** バイオームごとの標高の傾向（+は低い、-は高い） */
+const BIOME_ELEV: Record<SurfaceBiomeId, number> = {
+  town_plains: 0,
+  riverbank: 2.6,
+  wetland: 1.8,
+  temperate_forest: -3.6,
+  highland: -4.2,
+};
+
+/**
+ * バイオームの並び・数・幅をシードごとに決める。
+ * 町は1つだけ。ほかのバイオームは0〜2回出てよく、同じバイオームは隣り合わない。
+ * 区間の数は5〜9、幅は重みでばらばらに割り振る（極端に細い・太いものも出る）。
+ */
+function rollBiomeLayout(rng: SeededRng, width: number): BiomeSegment[] {
+  const others: SurfaceBiomeId[] = ["riverbank", "wetland", "temperate_forest", "highland"];
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const count = rng.int(5, 9);
+    const seq: SurfaceBiomeId[] = [];
+    const used: Partial<Record<SurfaceBiomeId, number>> = {};
+    const townAt = rng.int(0, count - 1);
+    let ok = true;
+    for (let i = 0; i < count; i++) {
+      if (i === townAt) {
+        if (seq[i - 1] === "town_plains") { ok = false; break; }
+        seq.push("town_plains");
+        continue;
+      }
+      const cands = others.filter((b) => b !== seq[i - 1] && (used[b] ?? 0) < 2);
+      if (cands.length === 0) { ok = false; break; }
+      const b = rng.pick(cands);
+      used[b] = (used[b] ?? 0) + 1;
+      seq.push(b);
+    }
+    if (!ok) continue;
+    // 川辺は最低1つ（川は目印の1つ）。森か町に木が生えるので木は足りる
+    if (!seq.includes("riverbank")) continue;
+    const minSum = seq.reduce((n, b) => n + BIOME_MIN_W[b], 0);
+    if (minSum > width - 6) continue;
+    // 余りの幅を重み（0.2〜3.0）で配る：区間の大きさがシードごとに大きく変わる
+    const weights = seq.map(() => 0.2 + Math.pow(rng.next(), 1.6) * 2.8);
+    const wSum = weights.reduce((n, w) => n + w, 0);
+    const spare = width - minSum;
+    const widths = seq.map((b, i) => BIOME_MIN_W[b] + Math.floor((spare * weights[i]) / wSum));
+    widths[widths.length - 1] += width - widths.reduce((n, w) => n + w, 0);
+    const segs: BiomeSegment[] = [];
+    let x = 0;
+    for (let i = 0; i < seq.length; i++) {
+      segs.push({ biome: seq[i], start: x, end: x + widths[i] - 1 });
+      x += widths[i];
+    }
+    // 町は世界の端に寄りすぎない（序盤の洞窟が伸びる余地を残す）。町の区間自体はどこにあってもよい
+    const town = segs.find((g) => g.biome === "town_plains")!;
+    if (Math.min(town.end - 12, width - 1 - SPAWN_EDGE) < Math.max(town.start + 12, SPAWN_EDGE)) continue;
+    return segs;
+  }
+  // ここには来ない想定（念のための最小構成）
+  const w5 = Math.floor(width / 5);
+  return (["wetland", "riverbank", "town_plains", "temperate_forest", "highland"] as SurfaceBiomeId[]).map((biome, i) => ({
+    biome,
+    start: i * w5,
+    end: i === 4 ? width - 1 : i * w5 + w5 - 1,
+  }));
 }
 
 function rollTreeScale(treeId: TreeId, rng: SeededRng): number {
@@ -237,14 +312,14 @@ type TerrainKind = "plains" | "hills" | "rugged" | "mountain" | "mesa";
 export function generateWorld(seed: number, width = 320, height = 168): WorldState {
   const rng = new SeededRng(seed);
   const baseSurfaceY = 40;
-  // ワールドの向き：半分のシードでバイオームの並び（湿地・川〜森・高地）が左右反転する
-  const mirrored = rng.next() < 0.5;
-  /** 標準の並び（左＝湿地、右＝高地）での列 u を、このワールドの列へ（反転時は鏡写し） */
-  const M = (u: number) => (mirrored ? width - 1 - u : u);
-  /** 標準の並びでの範囲 [a, b] を、このワールドでの [min, max] に */
-  const MR = (a: number, b: number): [number, number] => (mirrored ? [width - 1 - b, width - 1 - a] : [a, b]);
-  // スポーン位置もシードで揺らす（町は town_plains の中に収まる範囲）
-  const spawnTx = M(Math.floor(width * 0.48) + rng.int(-14, 14));
+  // バイオームの並び・数・幅（シードごと）
+  const layout = rollBiomeLayout(rng, width);
+  const biomeOfCol: SurfaceBiomeId[] = new Array(width);
+  for (const seg of layout) for (let x = seg.start; x <= seg.end; x++) biomeOfCol[x] = seg.biome;
+  const townSeg = layout.find((g) => g.biome === "town_plains")!;
+  // スポーン位置：町の区間の中のどこか（区間の端から12マス以上内側）
+  const spawnLo = Math.max(townSeg.start + 12, SPAWN_EDGE);
+  const spawnTx = rng.int(spawnLo, Math.max(spawnLo, Math.min(townSeg.end - 12, width - 1 - SPAWN_EDGE)));
   const furnaceTx = spawnTx - 3;
   const anvilTx = spawnTx + 3;
   const townMinTx = spawnTx - 8;
@@ -252,89 +327,168 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
 
   // 0) 序盤洞窟の入口計画（シードごとに 入口の側・町からの距離・入口の形・洞窟の伸びる向き が変わる）
   // 地表の起伏・丘・入口は水盆（川・湿地池・森の泉）の予定範囲とは重ねない
-  const [featureMinTx, featureMaxTx] = MR(Math.ceil(width * 0.34) + 4, Math.floor(width * 0.74) - 8);
+  // 1b') 地表水盆（川・湿地池・森の泉）の横の位置を、バイオームの区間ごとに先に決める
+  const waterBasins: WaterBasinSpec[] = [];
+  const newBasin = (kind: WaterBasinSpec["kind"], startTx: number, endTx: number, maxDepth: number, bedRock: "sand" | "dirt", bedThickness: number): WaterBasinSpec => ({
+    kind, startTx, endTx, maxDepth, bedRock, bedThickness, rimY: baseSurfaceY, waterSurfaceY: baseSurfaceY + 1,
+  });
+  for (const seg of layout) {
+    const lo = Math.max(13, seg.start + 4);
+    const hi = Math.min(width - 14, seg.end - 4);
+    const room = hi - lo + 1;
+    if (seg.biome === "riverbank" && room >= 22) {
+      // 川：区間のどこか（中央とは限らない）。幅22〜26、深さ6〜7
+      const w = Math.min(room, rng.int(22, 26));
+      const s0 = rng.int(lo, hi - w + 1);
+      waterBasins.push(newBasin("river", s0, s0 + w - 1, rng.int(6, 7), "sand", 3));
+    } else if (seg.biome === "wetland" && room >= 12) {
+      // 湿地池：区間の広さに応じて1〜3個
+      const maxPonds = Math.max(1, Math.min(3, Math.floor(room / 26)));
+      const n = rng.int(1, maxPonds);
+      let x = lo;
+      for (let k = 0; k < n; k++) {
+        const w = rng.int(10, 15);
+        const left = hi - x + 1;
+        if (left < w) break;
+        const slack = left - w - (n - k - 1) * 16;
+        const s0 = x + (slack > 0 ? rng.int(0, Math.min(slack, 20)) : 0);
+        if (s0 + w - 1 > hi) break;
+        waterBasins.push(newBasin("wetland_pond", s0, s0 + w - 1, rng.int(2, 3), "dirt", 2));
+        x = s0 + w + 6;
+      }
+    } else if (seg.biome === "temperate_forest" && room >= 12 && rng.next() < 0.75) {
+      const w = Math.min(room, rng.int(10, 14));
+      const s0 = rng.int(lo, hi - w + 1);
+      waterBasins.push(newBasin("forest_spring", s0, s0 + w - 1, rng.int(2, 3), "sand", 2));
+    }
+  }
+  // 町が水盆にかかったら、その水盆は取り除く（町は平地）
+  for (let i = waterBasins.length - 1; i >= 0; i--) {
+    const wb = waterBasins[i];
+    if (wb.endTx >= townMinTx - 3 && wb.startTx <= townMaxTx + 3) waterBasins.splice(i, 1);
+  }
+  // 洞窟の入口・丘を置ける範囲：町を含み、左右の一番近い水盆の手前まで
+  let featureMinTx = 10;
+  let featureMaxTx = width - 11;
+  for (const wb of waterBasins) {
+    if (wb.endTx < townMinTx) featureMinTx = Math.max(featureMinTx, wb.endTx + 6);
+    if (wb.startTx > townMaxTx) featureMaxTx = Math.min(featureMaxTx, wb.startTx - 6);
+  }
   const entranceRoll = rng.next();
-  let entranceKind: StarterEntranceKind =
+  const rolledKind: StarterEntranceKind =
     entranceRoll < 0.4 ? "ramp" : entranceRoll < 0.7 ? "hillside" : "sinkhole";
-  const mouthSide: 1 | -1 = rng.next() < 0.5 ? 1 : -1;
+  // 入口の側はランダム。選んだ側で洞窟が伸ばせないときだけ、もう片側も試す
+  const firstSide: 1 | -1 = rng.next() < 0.5 ? 1 : -1;
   const hillRise = rng.int(9, 13);
-  let hillPlateau = rng.int(6, 14);
+  const rolledPlateau = rng.int(6, 14);
   // 入口の手前（洞窟と逆側）に平らな足場 padBefore マス。丘の横穴なら洞窟の向きに丘が続く
   const padBefore = 4;
-  if (entranceKind === "hillside") {
-    // 町と地表計画範囲の端の間に丘が収まらないときは丘を短くし、それでも無理なら坂道の入口にする
-    const sideSpace = mouthSide > 0 ? featureMaxTx - townMaxTx : townMinTx - featureMinTx;
-    const fitPlateau = sideSpace - padBefore - 3 - hillRise * 2;
-    if (fitPlateau < 3) entranceKind = "ramp";
-    else hillPlateau = Math.min(hillPlateau, fitPlateau);
-  }
-  const hillLen = entranceKind === "hillside" ? hillRise * 2 + hillPlateau : 0;
-
-  // 水盆の予定範囲（実際の位置はこの中で決まる）と、その下を潜るのに必要な床の深さ（保守的な見積もり）
-  const predictedBasinZones = (
-    [
-      [9, Math.ceil(width * 0.18) + 1, 58],
-      [Math.floor(width * 0.18) - 1, Math.floor(width * 0.34), 66],
-      [Math.floor(width * 0.74) - 4, Math.floor(width * 0.82), 58],
-    ] as const
-  ).map(([a, b, req]) => {
-    const [min, max] = MR(a, b);
-    return { min, max, req };
-  });
-  const hillMargin = entranceKind === "hillside" ? Math.ceil((hillRise + 6) / 2) * 2 + 2 : 0;
-  // 向き d に洞窟を伸ばせる余裕（負なら足りない）：世界の端までの長さと、水盆の下へ潜る助走距離
-  const dirSlack = (m: number, d: number) => {
-    if (Number.isNaN(m)) return -Infinity;
-    const room = d > 0 ? width - 8 - m : m - 7;
-    let slack = room - 110;
-    for (const z of predictedBasinZones) {
-      const dist = d > 0 ? z.min - m : m - z.max;
-      if (dist < 0) continue;
-      // 2列で1段降りる前提で、入口の高さ（最悪 y=35）から必要な深さまで降りる距離
-      const need = 2 * (z.req - 35) + hillMargin + 4;
-      slack = Math.min(slack, dist - need);
+  const preferAway = rng.next() < 0.6;
+  let entranceKind: StarterEntranceKind = rolledKind;
+  let mouthSide: 1 | -1 = firstSide;
+  let hillLen = 0;
+  let hillMargin = 0;
+  let caveDir: 1 | -1 = firstSide;
+  let mouthTx = Number.NaN;
+  let planSlack = -Infinity;
+  // 水盆を無視すれば洞窟が伸ばせる案（水盆のほうをどける最後の手段）
+  let edgeOnly: { kind: StarterEntranceKind; side: 1 | -1; hLen: number; hMargin: number; dir: 1 | -1; mouth: number } | null = null;
+  // 水盆の範囲と、その下を潜るのに必要な床の深さ（保守的な見積もり）
+  const predictedBasinZones = waterBasins.map((wb) => ({
+    min: wb.startTx - 2,
+    max: wb.endTx + 2,
+    req: wb.kind === "river" ? 66 : 58,
+  }));
+  for (const side of [firstSide, -firstSide as 1 | -1]) {
+    let kind: StarterEntranceKind = rolledKind;
+    let plateau = rolledPlateau;
+    if (kind === "hillside") {
+      // 町と地表計画範囲の端の間に丘が収まらないときは丘を短くし、それでも無理なら坂道の入口にする
+      const sideSpace = side > 0 ? featureMaxTx - townMaxTx : townMinTx - featureMinTx;
+      const fitPlateau = sideSpace - padBefore - 3 - hillRise * 2;
+      if (fitPlateau < 3) kind = "ramp";
+      else plateau = Math.min(plateau, fitPlateau);
     }
-    return slack;
-  };
-  // 町からの距離（gap）の範囲：入口・足場・丘がすべて町の外かつ地表計画範囲に収まること
-  // 町へ向かう洞窟では、空に開いた入口部分（坂の前半・縦穴・丘）が町にかからない距離が必要
-  const openLenTowardTown =
-    entranceKind === "hillside" ? hillLen : entranceKind === "sinkhole" ? 34 : 26;
-  const rollMouth = (d: 1 | -1): number => {
-    const towardTown = d !== mouthSide;
-    const minGap = towardTown ? openLenTowardTown + 4 : 5;
-    const outer = towardTown ? padBefore : hillLen; // 町と反対側に張り出す長さ
-    const farEdge = mouthSide > 0 ? featureMaxTx - outer : featureMinTx + outer;
-    const maxGap = Math.min(Math.max(55, minGap), mouthSide > 0 ? farEdge - townMaxTx : townMinTx - farEdge);
-    if (maxGap < minGap) return Number.NaN;
-    const gap = rng.int(minGap, maxGap);
-    return mouthSide > 0 ? townMaxTx + gap : townMinTx - gap;
-  };
-  // 洞窟は基本的に町から離れる向きへ伸びるが、3割ほどは町の下へ潜り込む向きになる
-  let caveDir: 1 | -1 = rng.next() < 0.7 ? mouthSide : (-mouthSide as 1 | -1);
-  let mouthTx = rollMouth(caveDir);
-  {
-    let bestSlack = dirSlack(mouthTx, caveDir);
-    let bestDir = caveDir;
-    let bestMouth = mouthTx;
+    const hLen = kind === "hillside" ? hillRise * 2 + plateau : 0;
+    const hMargin = kind === "hillside" ? Math.ceil((hillRise + 6) / 2) * 2 + 2 : 0;
+    // 向き d に洞窟を伸ばせる余裕（負なら足りない）：世界の端までの長さと、水盆の下へ潜る助走距離
+    const dirSlack = (m: number, d: number) => {
+      if (Number.isNaN(m)) return -Infinity;
+      const room = d > 0 ? width - 8 - m : m - 7;
+      let slack = room - 110;
+      for (const z of predictedBasinZones) {
+        const dist = d > 0 ? z.min - m : m - z.max;
+        if (dist < 0) continue;
+        // 2列で1段降りる前提で、入口の高さ（最悪 y=35）から必要な深さまで降りる距離
+        const need = 2 * (z.req - 35) + hMargin + 4;
+        slack = Math.min(slack, dist - need);
+      }
+      return slack;
+    };
+    // 町へ向かう洞窟では、空に開いた入口部分（坂の前半・縦穴・丘）が町にかからない距離が必要
+    const openLenTowardTown = kind === "hillside" ? hLen : kind === "sinkhole" ? 34 : 26;
+    const rollMouth = (d: 1 | -1): number => {
+      const towardTown = d !== side;
+      const minGap = towardTown ? openLenTowardTown + 4 : 5;
+      const outer = towardTown ? padBefore : hLen; // 町と反対側に張り出す長さ
+      const farEdge = side > 0 ? featureMaxTx - outer : featureMinTx + outer;
+      const maxGap = Math.min(Math.max(rng.int(40, 110), minGap), side > 0 ? farEdge - townMaxTx : townMinTx - farEdge);
+      if (maxGap < minGap) return Number.NaN;
+      const gap = rng.int(minGap, maxGap);
+      return side > 0 ? townMaxTx + gap : townMinTx - gap;
+    };
+    // 洞窟は町から離れる向きか、町の下へ潜り込む向き
+    const d0: 1 | -1 = preferAway ? side : (-side as 1 | -1);
+    let bestDir = d0;
+    let bestMouth = rollMouth(d0);
+    let bestSlack = dirSlack(bestMouth, d0);
     // 足りなければ距離の振り直し → 向きの反転 の順に試す（固定の配置には戻さない）
-    for (let attempt = 0; attempt < 8 && bestSlack < 0; attempt++) {
-      const d = (attempt < 3 ? caveDir : -caveDir) as 1 | -1;
+    for (let attempt = 0; attempt < 10 && bestSlack < 0; attempt++) {
+      const d = (attempt < 4 ? d0 : -d0) as 1 | -1;
       const m = rollMouth(d);
       const sl = dirSlack(m, d);
+      if (!edgeOnly && !Number.isNaN(m) && (d > 0 ? width - 8 - m : m - 7) >= 110) {
+        edgeOnly = { kind, side, hLen, hMargin, dir: d, mouth: m };
+      }
       if (sl > bestSlack) {
         bestSlack = sl;
         bestDir = d;
         bestMouth = m;
       }
     }
-    if (Number.isNaN(bestMouth)) {
-      // どちらも収まらない（まれ）：町から離れる向き・最小距離
-      bestDir = mouthSide;
-      bestMouth = mouthSide > 0 ? townMaxTx + 5 : townMinTx - 5;
+    if (bestSlack > planSlack) {
+      planSlack = bestSlack;
+      entranceKind = kind;
+      mouthSide = side;
+      hillLen = hLen;
+      hillMargin = hMargin;
+      caveDir = bestDir;
+      mouthTx = bestMouth;
     }
-    caveDir = bestDir;
-    mouthTx = bestMouth;
+    if (planSlack >= 0) break;
+  }
+  if (planSlack < 0 && edgeOnly) {
+    entranceKind = edgeOnly.kind;
+    mouthSide = edgeOnly.side;
+    hillLen = edgeOnly.hLen;
+    hillMargin = edgeOnly.hMargin;
+    caveDir = edgeOnly.dir;
+    mouthTx = edgeOnly.mouth;
+  }
+  if (Number.isNaN(mouthTx)) {
+    // どちらの側も収まらない（まれ）：町から離れる向き・最小距離
+    caveDir = mouthSide;
+    mouthTx = mouthSide > 0 ? townMaxTx + 5 : townMinTx - 5;
+  }
+  // 序盤の洞窟が伸びる先（入口から130マス）に、潜る助走が足りない水盆があれば取り除く。
+  // 保証（町→洞窟→最初の鉱石）のために水盆の方をどける。固定の配置には戻さない
+  for (let i = waterBasins.length - 1; i >= 0; i--) {
+    const wb = waterBasins[i];
+    const dist = caveDir > 0 ? wb.startTx - 2 - mouthTx : mouthTx - wb.endTx - 2;
+    if (dist < -4 || dist > 130) continue;
+    const req = wb.kind === "river" ? 66 : 58;
+    const need = 2 * (req - 35) + hillMargin + 4;
+    if (dist < need) waterBasins.splice(i, 1);
   }
 
   // 1) 地表地形の生成（町は完全な平地、町外はスムーズステップで滑らかな起伏へ接続）
@@ -414,17 +568,17 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   const maxAllowedSy = Math.max(18, Math.min(height - 35, height - 123));
 
   for (let tx = 0; tx < width; tx++) {
-    const u = M(tx);
-    const b = biomeAt(u, width);
+    const b = biomeOfCol[tx];
     biomes.push(b);
-
-    const r = u / width;
-    // バイオームごとの標高傾向（+は低い地形、-は高い地形）
-    const wetlandDip = 1.8 * (1 - smoothstep(0.14, 0.22, r));
-    const riverBasin = 2.6 * Math.exp(-Math.pow((r - 0.255) / 0.085, 2));
-    const forestRise = -3.6 * smoothstep(0.6, 0.82, r);
-    const highlandRise = -4.2 * smoothstep(0.79, 0.94, r);
-    const biomeOffset = wetlandDip + riverBasin + forestRise + highlandRise;
+    // バイオームごとの標高傾向（+は低い地形、-は高い地形）。境目は前後12マスでならす
+    let elevSum = 0;
+    let elevN = 0;
+    for (let k = -12; k <= 12; k += 3) {
+      const x = Math.max(0, Math.min(width - 1, tx + k));
+      elevSum += BIOME_ELEV[biomeOfCol[x]];
+      elevN++;
+    }
+    const biomeOffset = elevSum / elevN;
 
     // 複数波長の滑らかな起伏
     const wave =
@@ -517,116 +671,6 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     }
   };
   smoothSurface();
-
-  // 1b) 地表水盆（川・湿地池・森の泉）の配置計画と両岸レベル合わせ
-  const waterBasins: WaterBasinSpec[] = [];
-
-  // (i) riverbank 中央付近の川（幅22〜26、最大深さ6〜7、川砂底3マスで中央で確実に泳げる水深）
-  const riverBiomeMin = Math.ceil(width * 0.18) + 3;
-  const riverBiomeMax = Math.floor(width * 0.34) - 4;
-  if (riverBiomeMax - riverBiomeMin >= 22) {
-    const riverW = Math.min(riverBiomeMax - riverBiomeMin + 1, rng.int(22, 26));
-    const riverCenter = Math.floor(width * 0.255) + rng.int(-3, 3);
-    const riverStart = Math.max(
-      riverBiomeMin,
-      Math.min(riverBiomeMax - riverW + 1, riverCenter - Math.floor(riverW / 2)),
-    );
-    waterBasins.push({
-      kind: "river",
-      startTx: riverStart,
-      endTx: riverStart + riverW - 1,
-      maxDepth: rng.int(6, 7),
-      bedRock: "sand",
-      bedThickness: 3,
-      rimY: baseSurfaceY,
-      waterSurfaceY: baseSurfaceY + 1,
-    });
-  }
-
-  // (ii) wetland の湿地池（1〜2箇所、幅12〜16、深さ2〜3）
-  const wetMin = 13; // 左端レア木 (tx=8) の余白を確保
-  const wetMax = Math.floor(width * 0.18) - 3;
-  if (wetMax - wetMin >= 14) {
-    const canFitTwo = wetMax - wetMin >= 36;
-    const pondCount = canFitTwo ? rng.int(1, 2) : 1;
-    if (pondCount === 2) {
-      const w1 = rng.int(12, 14);
-      const s1 = rng.int(wetMin + 1, wetMin + 4);
-      const e1 = s1 + w1 - 1;
-      waterBasins.push({
-        kind: "wetland_pond",
-        startTx: s1,
-        endTx: e1,
-        maxDepth: rng.int(2, 3),
-        bedRock: "dirt",
-        bedThickness: 2,
-        rimY: baseSurfaceY,
-        waterSurfaceY: baseSurfaceY + 1,
-      });
-
-      const w2 = rng.int(12, 14);
-      const minS2 = e1 + 6;
-      const maxS2 = wetMax - w2 + 1;
-      if (maxS2 >= minS2) {
-        const s2 = rng.int(minS2, maxS2);
-        waterBasins.push({
-          kind: "wetland_pond",
-          startTx: s2,
-          endTx: s2 + w2 - 1,
-          maxDepth: rng.int(2, 3),
-          bedRock: "dirt",
-          bedThickness: 2,
-          rimY: baseSurfaceY,
-          waterSurfaceY: baseSurfaceY + 1,
-        });
-      }
-    } else {
-      const w1 = Math.min(wetMax - wetMin + 1, rng.int(12, 16));
-      const c1 = Math.floor((wetMin + wetMax) / 2) + rng.int(-3, 3);
-      const s1 = Math.max(wetMin, Math.min(wetMax - w1 + 1, c1 - Math.floor(w1 / 2)));
-      waterBasins.push({
-        kind: "wetland_pond",
-        startTx: s1,
-        endTx: s1 + w1 - 1,
-        maxDepth: rng.int(2, 3),
-        bedRock: "dirt",
-        bedThickness: 2,
-        rimY: baseSurfaceY,
-        waterSurfaceY: baseSurfaceY + 1,
-      });
-    }
-  }
-
-  // (iii) temperate_forest の森の泉（1箇所、幅10〜14、深さ2〜3、序盤洞窟・横穴より右側）
-  const forestMin = Math.max(Math.ceil(width * 0.62) + 8, Math.floor(width * 0.74));
-  const forestMax = Math.floor(width * 0.82) - 4;
-  if (forestMax - forestMin >= 12) {
-    const springW = Math.min(forestMax - forestMin + 1, rng.int(10, 14));
-    const springCenter = Math.floor((forestMin + forestMax) / 2) + rng.int(-3, 3);
-    const springStart = Math.max(
-      forestMin,
-      Math.min(forestMax - springW + 1, springCenter - Math.floor(springW / 2)),
-    );
-    waterBasins.push({
-      kind: "forest_spring",
-      startTx: springStart,
-      endTx: springStart + springW - 1,
-      maxDepth: rng.int(2, 3),
-      bedRock: "sand",
-      bedThickness: 2,
-      rimY: baseSurfaceY,
-      waterSurfaceY: baseSurfaceY + 1,
-    });
-  }
-
-  // 反転ワールドでは水盆の位置も鏡写しにする
-  if (mirrored) {
-    for (const basin of waterBasins) {
-      const s0 = width - 1 - basin.endTx;
-      basin.endTx = width - 1 - basin.startTx;
-      basin.startTx = s0;
-    }
-  }
 
   // 水盆の両岸と町〜洞窟入口を固定し、周囲地形の段差が1以下になるよう再平滑化
   for (const basin of waterBasins) {
@@ -1043,14 +1087,24 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     carveAir(tx, ty);
   };
 
-  // 裂け目（幅3〜7、深さ14〜34、壁はでこぼこ）
-  const chasmCount = [0, 0, 1, 1, 2, 3][rng.int(0, 5)];
+  // 洞窟の作風（シードごと）：トンネルの太さ・曲がり具合・長さ・横長か縦長か、ポケットの数と大きさ
+  const caveStyle = {
+    tunnelR: 0.9 + rng.next() * 1.8, // 細い〜太い
+    wiggle: 0.15 + rng.next() * 0.8, // まっすぐ〜くねくね
+    lengthMul: 0.5 + rng.next() * 1.6,
+    flatness: 0.45 + rng.next() * 0.85, // 小さいほど横に長く平たい
+    pocketCountMul: 0.3 + rng.next() * 1.7,
+    pocketSizeMul: 0.6 + rng.next() * 1.4,
+  };
+
+  // 裂け目（幅3〜10、深さ14〜50、壁はでこぼこ）：0〜5本
+  const chasmCount = [0, 0, 1, 1, 2, 3, 4, 5][rng.int(0, 7)];
   let chasmsMade = 0;
   for (let attempt = 0; attempt < 30 && chasmsMade < chasmCount; attempt++) {
     const cx = rng.int(8, width - 9);
     if (!surfaceOpenOk(cx, 8)) continue;
-    const w0 = rng.int(3, 7);
-    const depth = rng.int(14, 34);
+    const w0 = rng.int(3, 10);
+    const depth = rng.int(14, 50);
     let left = cx - Math.floor(w0 / 2);
     let right = left + w0 - 1;
     const top = Math.min(surfaceY[left], surfaceY[right]);
@@ -1078,14 +1132,15 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   const densityRoll = rng.next();
   const caveDensity = densityRoll < 0.3 ? "sparse" : densityRoll < 0.75 ? "normal" : "dense";
   const wormCount =
-    caveDensity === "sparse" ? rng.int(1, 2) : caveDensity === "normal" ? rng.int(3, 5) : rng.int(6, 10);
-  const surfaceEntranceTarget = [0, 1, 1, 2, 2, 3, 4][rng.int(0, 6)];
+    caveDensity === "sparse" ? rng.int(0, 3) : caveDensity === "normal" ? rng.int(3, 7) : rng.int(7, 14);
+  const surfaceEntranceTarget = [0, 1, 1, 2, 2, 3, 4, 5, 6][rng.int(0, 8)];
   let surfaceEntrances = 0;
   const digWorm = (sx: number, sy: number, angle: number, length: number, fromSurface: boolean, branchBudget: number) => {
     let x = sx;
     let y = sy;
     let a = angle;
-    let r = 1.3 + rng.next() * 1.2;
+    let r = caveStyle.tunnelR * (0.8 + rng.next() * 0.5);
+    length = Math.round(length * caveStyle.lengthMul);
     for (let step = 0; step < length; step++) {
       const ix = Math.round(x);
       const iy = Math.round(y);
@@ -1105,13 +1160,13 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
         }
       }
       // 向きのゆらぎ。浅すぎ・深すぎは跳ね返す
-      a += (rng.next() - 0.5) * 0.5;
+      a += (rng.next() - 0.5) * caveStyle.wiggle;
       if (!(fromSurface && step < 14) && depth < 10) a += Math.sin(a) < 0.2 ? 0.25 * Math.sign(Math.cos(a) || 1) : 0;
       if (depth < 10 && Math.sin(a) < 0.25 && !(fromSurface && step < 14)) a = Math.atan2(0.6, Math.cos(a));
       if (depth > 108 && Math.sin(a) > -0.2) a = Math.atan2(-0.6, Math.cos(a));
-      r = Math.max(1.1, Math.min(3.0, r + (rng.next() - 0.5) * 0.35));
+      r = Math.max(0.9, Math.min(caveStyle.tunnelR * 1.6 + 0.4, r + (rng.next() - 0.5) * 0.35));
       x += Math.cos(a);
-      y += Math.sin(a) * 0.8;
+      y += Math.sin(a) * caveStyle.flatness;
       if (branchBudget > 0 && step > 10 && rng.next() < 0.025) {
         branchBudget--;
         digWorm(x, y, a + (rng.next() < 0.5 ? 1 : -1) * (0.8 + rng.next() * 0.8), Math.floor(length * 0.5), false, 0);
@@ -1149,8 +1204,8 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   // 3b) ワールド地下全体（深さ15〜112）に自然な小〜中規模の洞窟ポケット群を生成
   const pockets: { cx: number; cy: number; rx: number; ry: number }[] = [];
   const undergroundSpan = Math.max(40, height - baseSurfaceY);
-  const pocketScale = caveDensity === "sparse" ? 0.6 : caveDensity === "dense" ? 1.35 : 1;
-  const targetPockets = Math.max(10, Math.round(((width * undergroundSpan) / 1150) * pocketScale));
+  const pocketScale = (caveDensity === "sparse" ? 0.6 : caveDensity === "dense" ? 1.35 : 1) * caveStyle.pocketCountMul;
+  const targetPockets = Math.max(4, Math.round(((width * undergroundSpan) / 1150) * pocketScale));
 
   for (let attempt = 0; attempt < targetPockets * 6 && pockets.length < targetPockets; attempt++) {
     const cx = rng.int(12, width - 13);
@@ -1182,10 +1237,10 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     if (isUnderWaterBasinProtection(cx, cy - 4)) continue;
 
     // 他のポケットと近すぎないよう間隔を保つ
-    if (pockets.some((p) => Math.abs(p.cx - cx) < 15 && Math.abs(p.cy - cy) < 9)) continue;
+    if (pockets.some((p) => Math.abs(p.cx - cx) < 8 + p.rx && Math.abs(p.cy - cy) < 5 + p.ry)) continue;
 
-    const rx = depth >= 60 ? rng.int(5, 8) : rng.int(4, 7);
-    const ry = depth >= 60 ? rng.int(2, 4) : rng.int(2, 3);
+    const rx = Math.max(2, Math.round((depth >= 60 ? rng.int(5, 8) : rng.int(4, 7)) * caveStyle.pocketSizeMul));
+    const ry = Math.max(2, Math.round((depth >= 60 ? rng.int(2, 4) : rng.int(2, 3)) * caveStyle.pocketSizeMul));
     const lobeDx = rng.int(-3, 3);
     const lobeDy = rng.int(-1, 1);
 
@@ -1211,6 +1266,55 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       }
     }
     pockets.push({ cx, cy, rx, ry });
+  }
+
+  // 3c) 大空洞（0〜3個。横20〜60・縦10〜26のでこぼこな大部屋）
+  const cavernTarget = [0, 0, 1, 1, 1, 2, 3][rng.int(0, 6)];
+  let caverns = 0;
+  for (let attempt = 0; attempt < 40 && caverns < cavernTarget; attempt++) {
+    const cx = rng.int(30, width - 31);
+    const rx = rng.int(10, 30);
+    const ry = rng.int(5, 13);
+    const cy = surfaceY[cx] + rng.int(30 + ry, 100 - ry);
+    if (cx + rx >= townMinTx - 4 && cx - rx <= townMaxTx + 4 && cy - ry - surfaceY[cx] < 34) continue;
+    const phaseA = rng.next() * 6.28;
+    const phaseB = rng.next() * 6.28;
+    for (let dx = -rx; dx <= rx; dx++) {
+      const tx = cx + dx;
+      if (tx < 4 || tx >= width - 4) continue;
+      // 天井と床を波打たせる（床は平らめ、天井はつらら状に）
+      const edge = Math.sqrt(Math.max(0, 1 - (dx * dx) / (rx * rx)));
+      const top = Math.round(cy - ry * edge * (0.75 + 0.25 * Math.sin(dx * 0.45 + phaseA)) - (rng.next() < 0.2 ? 1 : 0));
+      const bot = Math.round(cy + ry * edge * (0.55 + 0.15 * Math.sin(dx * 0.3 + phaseB)));
+      for (let ty = top; ty <= bot; ty++) {
+        if (ty - surfaceY[tx] < 14 || ty - surfaceY[tx] >= 114) continue;
+        if (isNearStarterCave(tx, ty) || isUnderWaterBasinProtection(tx, ty)) continue;
+        carveAir(tx, ty);
+      }
+    }
+    caverns++;
+  }
+
+  // 3d) 縦穴（0〜4本。地下で上下につながる細い縦の穴、深さ20〜60）
+  const shaftTarget = [0, 0, 1, 2, 3, 4][rng.int(0, 5)];
+  let shafts = 0;
+  for (let attempt = 0; attempt < 40 && shafts < shaftTarget; attempt++) {
+    let x = rng.int(10, width - 11);
+    const y0 = surfaceY[x] + rng.int(12, 50);
+    const len = rng.int(20, 60);
+    const w = rng.int(1, 3);
+    if (x >= townMinTx - 6 && x <= townMaxTx + 6) continue;
+    for (let d = 0; d < len; d++) {
+      const ty = y0 + d;
+      if (rng.next() < 0.18) x += rng.int(-1, 1);
+      for (let k = 0; k < w; k++) {
+        const tx = x + k;
+        if (tx < 4 || tx >= width - 4 || ty - surfaceY[tx] < 12 || ty - surfaceY[tx] >= 114) continue;
+        if (isNearStarterCave(tx, ty) || isUnderWaterBasinProtection(tx, ty)) continue;
+        carveAir(tx, ty);
+      }
+    }
+    shafts++;
   }
 
   // 4) 鉱脈生成（4近傍連結 3〜6マス、孤立1〜2マス禁止、厳密な深度帯ルール）
@@ -1718,11 +1822,15 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     starterCaveDir: caveDir,
     starterCaveKind: entranceKind,
     genInfo: {
-      mirrored,
+      biomes: layout.map((g) => `${g.biome}:${g.end - g.start + 1}`),
       terrain: terrainKinds,
       chasms: chasmsMade,
       surfaceEntrances,
       caveDensity,
+      caverns,
+      shafts,
+      pockets: pockets.length,
+      caveStyle: Object.fromEntries(Object.entries(caveStyle).map(([k, v]) => [k, Math.round(v * 100) / 100])),
     },
     message: `${mouthSide > 0 ? "右" : "左"}の方に洞窟がある。鉱石を掘ろう（[F]工房 / [I]持ち物）`,
   };

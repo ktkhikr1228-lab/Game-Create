@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "build:playtest": "npm run build && node tools/build-playtest.mjs",
+    "overview:worldgen": "esbuild tools/world-overview.ts --bundle --platform=node --format=esm --outfile=dist-tools/world-overview.mjs --log-level=warning && node dist-tools/world-overview.mjs",
     "check:worldgen": "esbuild tools/check-worldgen.ts --bundle --platform=node --format=esm --outfile=dist-tools/check-worldgen.mjs --log-level=warning && node dist-tools/check-worldgen.mjs"
   },
   "devDependencies": {

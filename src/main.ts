@@ -18,6 +18,7 @@ import { applyAction, getSmeltPreview } from "./systems/actions";
 import { localTransport } from "./systems/api";
 import { calcMiningSwings, meetsRequirements } from "./systems/mining";
 import { stepPlayerPhysics } from "./systems/playerPhysics";
+import { TUNE_DEFS, applySavedTuning, resetTuning, setTuning, tuningJson, type TuneKey } from "./systems/physicsTuning";
 import { hasSavedWorld, loadWorld, saveWorld } from "./systems/storage";
 import { stepWaterSimulation } from "./systems/waterSim";
 import { generateWorld } from "./world/generator";
@@ -63,12 +64,15 @@ for (const ore of ORE_CATALOG) {
 /** 設置可能ブロック一覧（空気を除外） */
 const PLACEABLE_ROCKS: readonly RockId[] = ROCK_CATALOG.filter((r) => r.solid).map((r) => r.id);
 
+// デバッグ画面で調整した移動の値（このブラウザに保存）を最初に当てる
+applySavedTuning();
+
 /** 旧セーブデータ読み込み時の欠損フィールドを安全に補完 */
 function normalizeWorldState(state: WorldState): WorldState {
   const p = state.player as Partial<WorldState["player"]>;
   p.maxHp ??= PHYSICS.MAX_HP;
   p.hp ??= p.maxHp;
-  p.maxSp ??= PHYSICS.MAX_SP;
+  p.maxSp = PHYSICS.MAX_SP; // レベルの仕組みはまだないので、いまの最大値に合わせる
   p.sp ??= p.maxSp;
   p.maxMp ??= PHYSICS.MAX_MP;
   p.mp ??= p.maxMp;
@@ -264,6 +268,11 @@ function injectStyles(): void {
     .dbg-btn { padding: 4px 3px; font-size: 10.5px; font-weight: 700; background: #263042; color: #edf2f8; border: 1px solid #45536e; border-radius: 4px; cursor: pointer; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .dbg-btn:hover { border-color: #ffd57a; filter: brightness(1.15); }
     .dbg-btn.accent { background: #593b1a; border-color: #c28836; color: #fff1cc; }
+    .dbg-tune { display: flex; flex-direction: column; gap: 5px; max-height: 260px; overflow-y: auto; }
+    .dbg-tune label { display: flex; flex-direction: column; gap: 1px; font-size: 10.5px; color: #dbe4f0; }
+    .dbg-tune .row { display: flex; justify-content: space-between; gap: 6px; }
+    .dbg-tune .val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #ffd57a; }
+    .dbg-tune input[type=range] { width: 100%; }
     .dbg-diag { background: rgba(8, 11, 17, 0.78); border: 1px solid #2b3549; border-radius: 4px; padding: 5px 7px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; line-height: 1.5; color: #cbd5e1; }
     .dbg-diag div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   `;
@@ -1650,6 +1659,19 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
         </div>
       </div>
       <div>
+        <div class="dbg-sec">移動の調整（このブラウザに保存）</div>
+        <div class="dbg-tune" id="dbgTune">
+          ${TUNE_DEFS.map(
+            (d) => `<label><span class="row"><span>${d.label}</span><span class="val" data-tune-val="${d.key}"></span></span>
+            <input type="range" min="${d.min}" max="${d.max}" step="${d.step}" data-tune="${d.key}" /></label>`,
+          ).join("")}
+        </div>
+        <div class="dbg-grid-3" style="margin-top:4px;">
+          <button type="button" class="dbg-btn" id="btnTuneCopy">値をコピー</button>
+          <button type="button" class="dbg-btn" id="btnTuneReset">元に戻す</button>
+        </div>
+      </div>
+      <div>
         <div class="dbg-sec">ライブ診断</div>
         <div class="dbg-diag" id="dbgDiag"></div>
       </div>
@@ -1708,6 +1730,50 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       cleanup();
       startGame(newWorld, { ...debugOpts });
     });
+
+    // 移動の調整スライダー
+    const syncTune = () => {
+      for (const d of TUNE_DEFS) {
+        const v = PHYSICS[d.key] as number;
+        const input = debugPanel.querySelector<HTMLInputElement>(`[data-tune="${d.key}"]`);
+        if (input) input.value = String(v);
+        const label = debugPanel.querySelector<HTMLElement>(`[data-tune-val="${d.key}"]`);
+        if (label) label.textContent = d.hint ? `${v}（${d.hint(v)}）` : String(v);
+      }
+    };
+    debugPanel.querySelectorAll<HTMLInputElement>("[data-tune]").forEach((input) => {
+      input.addEventListener("mousedown", (e) => e.stopPropagation());
+      input.addEventListener("keydown", (e) => e.stopPropagation());
+      input.addEventListener("input", () => {
+        const key = input.dataset.tune as TuneKey;
+        setTuning(key, Number(input.value));
+        if (key === "MAX_SP") {
+          state.player.maxSp = PHYSICS.MAX_SP;
+          state.player.sp = Math.min(state.player.sp, state.player.maxSp);
+        }
+        syncTune();
+      });
+    });
+    document.getElementById("btnTuneCopy")!.addEventListener("click", async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      btn.blur();
+      const text = tuningJson();
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = "コピーした";
+      } catch {
+        window.prompt("この値をコピーしてください", text);
+      }
+      setTimeout(() => (btn.textContent = "値をコピー"), 1500);
+    });
+    document.getElementById("btnTuneReset")!.addEventListener("click", (e) => {
+      (e.currentTarget as HTMLButtonElement).blur();
+      resetTuning();
+      state.player.maxSp = PHYSICS.MAX_SP;
+      state.player.sp = Math.min(state.player.sp, state.player.maxSp);
+      syncTune();
+    });
+    syncTune();
 
     syncDebugPanelUI();
   }

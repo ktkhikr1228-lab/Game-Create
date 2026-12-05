@@ -145,11 +145,16 @@ export interface WorldState {
   starterCaveKind?: StarterEntranceKind;
   /** 生成時の特徴（デバッグ・検証用）：バイオーム反転、地域ごとの地形タイプ、裂け目の数、地表から入れる洞窟の口の数、洞窟の密度 */
   genInfo?: {
-    mirrored: boolean;
+    /** バイオームの並びと幅（"biome:幅"） */
+    biomes: string[];
     terrain: string[];
     chasms: number;
     surfaceEntrances: number;
     caveDensity: string;
+    caverns: number;
+    shafts: number;
+    pockets: number;
+    caveStyle: Record<string, number>;
   };
   player: PlayerState;
   inventory: Inventory;

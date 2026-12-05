@@ -83,7 +83,14 @@ console.log(`スポーンから入口まで: 最小 ${dists[0]} / 中央 ${dists
 const reliefs = rows.map((r) => r.surfMax - r.surfMin).sort((a, b) => a - b);
 console.log(`地表の高低差: 最小 ${reliefs[0]} / 中央 ${reliefs[Math.floor(N / 2)]} / 最大 ${reliefs[N - 1]} マス`);
 const gi = rows.map((r) => r.gen);
-console.log(`バイオームの並び: 標準 ${gi.filter((g) => !g.mirrored).length} / 反転 ${gi.filter((g) => g.mirrored).length}`);
+const orders = new Set(gi.map((g) => g.biomes.map((b: string) => b.split(":")[0]).join(">")));
+const segCounts: Record<number, number> = {};
+for (const g of gi) segCounts[g.biomes.length] = (segCounts[g.biomes.length] ?? 0) + 1;
+const widthsBy: Record<string, number[]> = {};
+for (const g of gi) for (const b of g.biomes) { const [k, v] = b.split(":"); (widthsBy[k] ??= []).push(Number(v)); }
+console.log(`バイオームの並び: ${orders.size} 種類 / ${gi.length}`);
+console.log(`バイオームの区間の数: ${JSON.stringify(segCounts)}`);
+for (const [k, v] of Object.entries(widthsBy)) { v.sort((a, b) => a - b); console.log(`  ${k} の幅: 最小 ${v[0]} / 中央 ${v[v.length >> 1]} / 最大 ${v[v.length - 1]}（出た回数 ${v.length}）`); }
 const tk: Record<string, number> = {};
 for (const g of gi) for (const t of g.terrain) tk[t] = (tk[t] ?? 0) + 1;
 console.log(`地形タイプの区間数: ${JSON.stringify(tk)}`);
@@ -93,6 +100,12 @@ console.log(`地表から入れる別の洞窟の口: ${hist((g) => g.surfaceEnt
 const dens: Record<string, number> = {};
 for (const g of gi) dens[g.caveDensity] = (dens[g.caveDensity] ?? 0) + 1;
 console.log(`洞窟の密度: ${JSON.stringify(dens)}`);
+const dist = (key: string) => { const c: Record<string, number> = {}; for (const g of gi) c[g[key]] = (c[g[key]] ?? 0) + 1; return JSON.stringify(c); };
+console.log(`大空洞の数: ${dist("caverns")}`);
+console.log(`縦穴の数: ${dist("shafts")}`);
+const pk = gi.map((g) => g.pockets).sort((a: number, b: number) => a - b);
+console.log(`小さな洞窟（ポケット）の数: 最小 ${pk[0]} / 中央 ${pk[pk.length >> 1]} / 最大 ${pk[pk.length - 1]}`);
+for (const k of ["tunnelR", "wiggle", "lengthMul", "flatness", "pocketSizeMul"]) { const v = gi.map((g) => g.caveStyle[k]).sort((a: number, b: number) => a - b); console.log(`  洞窟の作風 ${k}: 最小 ${v[0]} / 中央 ${v[v.length >> 1]} / 最大 ${v[v.length - 1]}`); }
 const sigs = new Set(rows.map((r) => `${r.side}${r.dir}${r.kind}${r.mouthDist}`));
 console.log(`入口の (側,向き,形,距離) の組み合わせ: ${sigs.size} 種類 / ${N}`);
 console.log("--- 例 ---");
