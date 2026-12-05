@@ -10,7 +10,7 @@ export const PHYSICS = {
   PLAYER_H: 51.3,
 
   // 歩行・走り（Lv1初期）
-  WALK_SPEED: 135,
+  WALK_SPEED: 155, // 2026-12-05 オーナー「歩きが若干遅い」→ 135 から上げる（8.6ブロック/秒）
   RUN_SPEED: 225,
   DOUBLE_TAP_WINDOW: 0.28,
   RUN_GRACE: 0.34,
@@ -61,7 +61,7 @@ export const PHYSICS = {
 
   // HP / SP / MP・スタミナ回復（Lv1基準・character-motion-params.md §4）
   MAX_HP: 100,
-  MAX_SP: 100,
+  MAX_SP: 140, // 2026-12-05 オーナー「スタミナはもう少しあってもいい」→ 100 から上げる（走れる時間 約3.8秒→約5.4秒）
   MAX_MP: 60,
   RUN_SP_DRAIN: 26,
   SP_REGEN_DELAY: 0.55,
@@ -69,4 +69,7 @@ export const PHYSICS = {
   EXHAUSTED_RECOVER_RATIO: 0.35,
   HP_REGEN_RATE: 4,
   MP_REGEN_RATE: 8,
-} as const;
+};
+
+/** 起動時の値（デバッグの調整を「元に戻す」ときに使う） */
+export const PHYSICS_DEFAULTS: Readonly<typeof PHYSICS> = { ...PHYSICS };
