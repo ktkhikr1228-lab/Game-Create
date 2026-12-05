@@ -1,4 +1,15 @@
+# Python
 __pycache__/
 *.pyc
+
+# Gemini / GitHub Actions の認証ファイル
 .gemini/
 gha-creds-*.json
+
+# フロントエンド（npm install / npm run build で生成されるもの）
+node_modules/
+dist/
+
+# 環境変数・秘密情報（公開repoなので絶対にコミットしない）
+.env
+.env.local
