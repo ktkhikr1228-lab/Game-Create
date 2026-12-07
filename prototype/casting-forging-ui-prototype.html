@@ -1,0 +1,1374 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>こもれび鉱洞 — 工房UIプロトタイプ（アイコン主導・省テキスト版）</title>
+  <style>
+    :root {
+      --cobble-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%2320242a'/%3E%3Crect x='1' y='1' width='5' height='4' fill='%23333942'/%3E%3Crect x='2' y='1' width='3' height='1' fill='%23464d59'/%3E%3Crect x='7' y='1' width='7' height='5' fill='%232c3138'/%3E%3Crect x='1' y='6' width='6' height='4' fill='%23292e35'/%3E%3Crect x='8' y='7' width='7' height='4' fill='%23353b44'/%3E%3Crect x='1' y='11' width='4' height='4' fill='%23313740'/%3E%3Crect x='6' y='11' width='5' height='4' fill='%23272c33'/%3E%3Crect x='12' y='12' width='3' height='3' fill='%23363c46'/%3E%3C/svg%3E");
+      --iron-plate: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%231b2028'/%3E%3Crect x='1' y='1' width='14' height='14' fill='%23282f3a'/%3E%3Crect x='1' y='1' width='14' height='1' fill='%233e4858'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%234f5c70'/%3E%3Crect x='12' y='2' width='2' height='2' fill='%234f5c70'/%3E%3Crect x='2' y='12' width='2' height='2' fill='%234f5c70'/%3E%3Crect x='12' y='12' width='2' height='2' fill='%234f5c70'/%3E%3C/svg%3E");
+      --quench-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%2314202c'/%3E%3Crect x='1' y='1' width='14' height='14' fill='%231c2e3f'/%3E%3Crect x='1' y='1' width='14' height='1' fill='%232e4c68'/%3E%3Crect x='3' y='5' width='4' height='1' fill='%233f678c'/%3E%3Crect x='9' y='10' width='4' height='1' fill='%233f678c'/%3E%3C/svg%3E");
+      --damascus-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%23201a28'/%3E%3Crect x='1' y='1' width='14' height='14' fill='%232c2438'/%3E%3Crect x='1' y='4' width='14' height='1' fill='%23433754'/%3E%3Crect x='1' y='10' width='14' height='1' fill='%23433754'/%3E%3C/svg%3E");
+
+      --text: #f3f6fa;
+      --muted: #9aa7ba;
+      --gold: #f2be5c;
+      --ok: #7be098;
+      --bad: #f07878;
+      --slot-bg: #171c24;
+      --slot-bd: #465266;
+      --panel-bg: rgba(16, 20, 27, 0.88);
+      --pixel-out: inset 2px 2px 0 rgba(255,255,255,0.16), inset -2px -2px 0 rgba(0,0,0,0.62);
+      --pixel-in: inset 2px 2px 0 rgba(0,0,0,0.72), inset -2px -2px 0 rgba(255,255,255,0.10);
+    }
+
+    * { box-sizing: border-box; user-select: none; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      padding: 8px 10px;
+      background-image: var(--cobble-dark);
+      background-size: 48px 48px;
+      image-rendering: pixelated;
+      color: var(--text);
+      font-family: "Inter", system-ui, -apple-system, "Hiragino Sans", sans-serif;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow-x: hidden;
+    }
+    body.t-forge { background-image: linear-gradient(rgba(8,10,14,0.45), rgba(8,10,14,0.45)), var(--iron-plate); }
+    body.t-heat { background-image: linear-gradient(rgba(6,12,20,0.45), rgba(6,12,20,0.45)), var(--quench-tile); }
+    body.t-lam { background-image: linear-gradient(rgba(10,6,16,0.45), rgba(10,6,16,0.45)), var(--damascus-tile); }
+
+    /* Top bar */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      background: var(--panel-bg);
+      border: 2px solid #485468;
+      box-shadow: var(--pixel-out), 0 3px 0 rgba(0,0,0,0.5);
+      border-radius: 5px;
+    }
+    .station-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .stab {
+      appearance: none;
+      border: 2px solid #495569;
+      background: #232a35;
+      color: #cbd5e1;
+      padding: 5px 10px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: var(--pixel-out);
+    }
+    .stab:hover { filter: brightness(1.12); }
+    .stab.active {
+      border-color: var(--gold);
+      background: #3d311d;
+      color: #fff6e0;
+    }
+    .top-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pill-ctrl {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #141920;
+      border: 2px solid #424e61;
+      padding: 3px 6px;
+      border-radius: 4px;
+      font-weight: 800;
+      font-size: 11.5px;
+    }
+    .sq-btn {
+      appearance: none;
+      border: 1px solid #59677d;
+      background: #2a3240;
+      color: var(--text);
+      width: 22px;
+      height: 22px;
+      border-radius: 3px;
+      cursor: pointer;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+    .sq-btn:hover:not(:disabled) { background: #3b4659; }
+    .sq-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .icon-btn {
+      appearance: none;
+      border: 2px solid #495569;
+      background: #232a35;
+      color: var(--text);
+      padding: 4px 8px;
+      border-radius: 4px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: var(--pixel-out);
+    }
+
+    /* Main 3-column game bench layout */
+    .bench {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(220px, 1fr) minmax(260px, 1.15fr) minmax(220px, 0.95fr);
+      gap: 8px;
+    }
+    @media (max-width: 860px) {
+      .bench { grid-template-columns: 1fr; }
+    }
+
+    .col {
+      background: var(--panel-bg);
+      border: 2px solid #485468;
+      box-shadow: var(--pixel-out), 0 4px 0 rgba(0,0,0,0.45);
+      border-radius: 6px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+
+    .sec-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    /* Minecraft/Terraria style item slots */
+    .slot-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(58px, 1fr));
+      gap: 6px;
+    }
+    .slot {
+      appearance: none;
+      position: relative;
+      height: 58px;
+      background: var(--slot-bg);
+      border: 2px solid var(--slot-bd);
+      box-shadow: var(--pixel-in);
+      border-radius: 4px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 3px;
+      color: var(--text);
+      transition: border-color 0.1s ease, transform 0.08s ease;
+    }
+    .slot:hover:not(:disabled) { border-color: #8ea0bd; background: #1f2631; }
+    .slot:active:not(:disabled) { transform: scale(0.97); }
+    .slot.active {
+      border-color: var(--gold);
+      background: #2f2719;
+      box-shadow: inset 0 0 0 1px rgba(242,190,92,0.55), var(--pixel-in);
+    }
+    .slot:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    .slot-name {
+      font-size: 10px;
+      font-weight: 700;
+      color: #dbe4f0;
+      line-height: 1.1;
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+    .slot-qty {
+      position: absolute;
+      right: 3px;
+      bottom: 2px;
+      font-size: 10px;
+      font-weight: 800;
+      color: #fff;
+      text-shadow: 1px 1px 0 #000, -1px -1px 0 #000;
+      font-variant-numeric: tabular-nums;
+    }
+    .slot-tag {
+      position: absolute;
+      left: 3px;
+      top: 2px;
+      font-size: 9px;
+      font-weight: 800;
+      padding: 0 3px;
+      border-radius: 2px;
+      background: rgba(0,0,0,0.72);
+      color: var(--gold);
+    }
+
+    /* Center Live Station Canvas */
+    .stage-box {
+      position: relative;
+      background: #10141c;
+      border: 2px solid #4c5a70;
+      box-shadow: var(--pixel-in);
+      border-radius: 6px;
+      height: 175px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .stage-box canvas {
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      display: block;
+    }
+    .stage-overlay-top {
+      position: absolute;
+      top: 6px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+    .stage-pill {
+      pointer-events: auto;
+      background: rgba(14, 18, 25, 0.85);
+      border: 1px solid #596880;
+      padding: 2px 8px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--gold);
+    }
+    .mode-toggle {
+      pointer-events: auto;
+      display: inline-flex;
+      background: rgba(14,18,25,0.9);
+      border: 1px solid #596880;
+      border-radius: 4px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .mode-toggle button {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: #9aa7ba;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 3px;
+      cursor: pointer;
+    }
+    .mode-toggle button.active {
+      background: #4d3b1e;
+      color: #fff6e0;
+    }
+
+    /* 2-color molten ratio bar */
+    .molten-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .molten-bar-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .molten-track {
+      flex: 1;
+      height: 26px;
+      background: #12161e;
+      border: 2px solid #566378;
+      border-radius: 4px;
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      overflow: hidden;
+      box-shadow: var(--pixel-in);
+    }
+    .m-seg {
+      appearance: none;
+      border: 0;
+      border-right: 1px solid rgba(0,0,0,0.45);
+      cursor: pointer;
+      position: relative;
+      padding: 0;
+      font-size: 9.5px;
+      font-weight: 800;
+      color: rgba(255,255,255,0.85);
+      text-shadow: 1px 1px 0 #000;
+    }
+    .m-seg:last-child { border-right: 0; }
+    .m-seg.active {
+      outline: 2px solid #fff;
+      outline-offset: -2px;
+      z-index: 2;
+    }
+    .m-seg.zone::after {
+      content: "★";
+      position: absolute;
+      top: 1px;
+      right: 2px;
+      font-size: 8px;
+      color: #ffe89e;
+    }
+
+    /* Clickable quality pips */
+    .pip-bar {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 5px;
+    }
+    .pip-btn {
+      appearance: none;
+      height: 30px;
+      border: 2px solid #48556a;
+      background: #181e27;
+      border-radius: 4px;
+      color: #9aa7ba;
+      font-weight: 800;
+      font-size: 11px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      box-shadow: var(--pixel-in);
+    }
+    .pip-btn.filled {
+      background: #4e3b1c;
+      border-color: var(--gold);
+      color: #fff6d9;
+      box-shadow: var(--pixel-out);
+    }
+    .pip-btn:disabled {
+      opacity: 0.32;
+      cursor: not-allowed;
+      background: repeating-linear-gradient(-45deg, #1b2029, #1b2029 4px, #12161d 4px, #12161d 8px);
+    }
+
+    /* Compact 6-axis visual bars */
+    .stat-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .stat-row {
+      display: grid;
+      grid-template-columns: 44px 1fr 56px;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .bar-bg {
+      height: 10px;
+      background: #12161e;
+      border: 1px solid #3f4b5e;
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      background: #6da0e8;
+      transition: width 0.18s ease;
+    }
+    .bar-fill.gold { background: var(--gold); }
+    .val-num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      font-size: 11px;
+    }
+    .up { color: var(--ok); }
+    .dn { color: var(--bad); }
+
+    /* Neutral direction chips (Casting) */
+    .arrow-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .achip {
+      padding: 5px 10px;
+      background: #1d2430;
+      border: 2px solid #4c5a70;
+      border-radius: 4px;
+      font-size: 12.5px;
+      font-weight: 800;
+      color: #f0f4fa;
+      box-shadow: var(--pixel-out);
+    }
+
+    /* Compact cost chips */
+    .cost-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .cchip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 8px;
+      background: #141920;
+      border: 1px solid #455266;
+      border-radius: 4px;
+      font-size: 11.5px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+    .cchip.ok { border-color: #3f7d53; color: var(--ok); }
+    .cchip.ng { border-color: #8c4343; color: var(--bad); }
+
+    /* Action CTA */
+    .action-btn {
+      appearance: none;
+      margin-top: auto;
+      width: 100%;
+      padding: 11px 12px;
+      border: 2px solid var(--gold);
+      background: linear-gradient(180deg, #b87324, #824d13);
+      color: #fff9eb;
+      font-size: 14px;
+      font-weight: 900;
+      border-radius: 5px;
+      cursor: pointer;
+      box-shadow: var(--pixel-out), 0 3px 0 rgba(0,0,0,0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .action-btn:hover:not(:disabled) { filter: brightness(1.1); }
+    .action-btn:active:not(:disabled) { transform: translateY(1px); }
+    .action-btn:disabled { opacity: 0.38; cursor: not-allowed; filter: grayscale(0.6); }
+
+    /* Heat 3-way visual cards */
+    .heat-toggles {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .hcard {
+      appearance: none;
+      border: 2px solid #45556b;
+      background: #19222e;
+      color: var(--text);
+      padding: 8px 4px;
+      border-radius: 5px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      font-weight: 800;
+      font-size: 11.5px;
+      box-shadow: var(--pixel-out);
+    }
+    .hcard.active {
+      border-color: #7cc4ff;
+      background: #213952;
+    }
+
+    /* Count row */
+    .count-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #141920;
+      border: 1px solid #424e61;
+      border-radius: 4px;
+      padding: 5px 8px;
+      font-weight: 800;
+    }
+
+    /* Toast bar */
+    .toast-bar {
+      background: var(--panel-bg);
+      border: 2px solid #485468;
+      border-radius: 5px;
+      padding: 5px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #ffe8b0;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="station-tabs" id="tabs">
+      <button class="stab active" data-view="casting">🔥 鋳造</button>
+      <button class="stab" data-view="ingot">🧱 インゴット</button>
+      <button class="stab" data-view="forging">🔨 鍛造</button>
+      <button class="stab" data-view="heat">💧 熱処理</button>
+      <button class="stab" data-view="laminate">⚔ 積層</button>
+    </div>
+    <div class="top-tools">
+      <div class="pill-ctrl">
+        <span>炉</span>
+        <button class="sq-btn" id="tierDn">−</button>
+        <span id="tierVal" style="color:var(--gold); min-width:20px; text-align:center;">T3</span>
+        <button class="sq-btn" id="tierUp">＋</button>
+      </div>
+      <button class="icon-btn" id="resetBtn">↻ リセット</button>
+      <button class="icon-btn" id="muteBtn">🔊</button>
+    </div>
+  </header>
+
+  <main class="bench">
+    <section class="col" id="colLeft"></section>
+    <section class="col" id="colCenter"></section>
+    <section class="col" id="colRight"></section>
+  </main>
+
+  <footer class="toast-bar">
+    <span id="toast">🔥 るつぼ：素材と型を選んで鋳造</span>
+    <span id="quickInv" style="color:#cbd5e1; font-variant-numeric:tabular-nums;"></span>
+  </footer>
+
+  <script>
+    // ===== WebAudio =====
+    let audioCtx = null, muted = false;
+    function sfx(kind) {
+      if (muted) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const t = audioCtx.currentTime;
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.connect(g); g.connect(audioCtx.destination);
+        if (kind === 'tap') {
+          o.type = 'triangle'; o.frequency.setValueAtTime(540, t); o.frequency.exponentialRampToValueAtTime(340, t + 0.035);
+          g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+          o.start(t); o.stop(t + 0.045);
+        } else if (kind === 'cast') {
+          o.type = 'sawtooth'; o.frequency.setValueAtTime(210, t); o.frequency.exponentialRampToValueAtTime(90, t + 0.2);
+          g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+          o.start(t); o.stop(t + 0.23);
+        } else if (kind === 'forge') {
+          o.type = 'square'; o.frequency.setValueAtTime(840, t); o.frequency.exponentialRampToValueAtTime(420, t + 0.14);
+          g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+          o.start(t); o.stop(t + 0.17);
+        } else {
+          o.type = 'sine'; o.frequency.setValueAtTime(980, t); o.frequency.exponentialRampToValueAtTime(200, t + 0.22);
+          g.gain.setValueAtTime(0.07, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+          o.start(t); o.stop(t + 0.25);
+        }
+      } catch (e) {}
+    }
+
+    // ===== 16x16 ピクセルSVGアイコン群 =====
+    function svgIcon(type, c1 = '#d97e46', c2 = '#7a5a38') {
+      const wrap = (inner) => `<svg width="28" height="28" viewBox="0 0 16 16" shape-rendering="crispEdges">${inner}</svg>`;
+      if (type === 'ingot') return wrap(`<rect x="3" y="6" width="10" height="5" fill="${c1}"/><rect x="4" y="5" width="8" height="2" fill="#fff" opacity="0.3"/><rect x="2" y="10" width="12" height="2" fill="#000" opacity="0.38"/>`);
+      if (type === 'ore') return wrap(`<rect x="3" y="3" width="10" height="10" fill="#596270"/><rect x="4" y="5" width="3" height="3" fill="${c1}"/><rect x="9" y="8" width="3" height="3" fill="${c1}"/><rect x="8" y="4" width="2" height="2" fill="#fff" opacity="0.5"/>`);
+      if (type === 'sword') return wrap(`<rect x="7" y="2" width="2" height="8" fill="${c1}"/><rect x="7" y="2" width="1" height="7" fill="#fff" opacity="0.35"/><rect x="5" y="10" width="6" height="2" fill="${c2}"/><rect x="7" y="12" width="2" height="3" fill="#543c22"/>`);
+      if (type === 'pick') return wrap(`<rect x="3" y="3" width="10" height="2" fill="${c1}"/><rect x="2" y="4" width="2" height="3" fill="${c1}"/><rect x="12" y="4" width="2" height="3" fill="${c1}"/><rect x="7" y="5" width="2" height="9" fill="${c2}"/>`);
+      if (type === 'great') return wrap(`<rect x="6" y="1" width="4" height="10" fill="${c1}"/><rect x="7" y="1" width="1" height="9" fill="#fff" opacity="0.35"/><rect x="4" y="11" width="8" height="2" fill="${c2}"/><rect x="7" y="13" width="2" height="2" fill="#4f3820"/>`);
+      if (type === 'armor') return wrap(`<rect x="3" y="3" width="10" height="10" fill="${c1}"/><rect x="6" y="3" width="4" height="2" fill="#171c24"/><rect x="3" y="7" width="10" height="1" fill="#000" opacity="0.3"/>`);
+      if (type === 'gun') return wrap(`<rect x="2" y="6" width="11" height="3" fill="${c1}"/><rect x="3" y="9" width="4" height="3" fill="${c2}"/><rect x="2" y="6" width="10" height="1" fill="#fff" opacity="0.3"/>`);
+      if (type === 'ring') return wrap(`<rect x="5" y="5" width="6" height="6" fill="${c1}"/><rect x="7" y="7" width="2" height="2" fill="#171c24"/><rect x="7" y="3" width="2" height="2" fill="#7be0ff"/>`);
+      if (type === 'core') return wrap(`<rect x="4" y="4" width="8" height="8" fill="${c1}"/><rect x="6" y="6" width="4" height="4" fill="#ffe89e"/>`);
+      if (type === 'mold1') return wrap(`<rect x="2" y="4" width="12" height="9" fill="#6b7280"/><rect x="6" y="6" width="4" height="5" fill="#1b2028"/>`);
+      if (type === 'mold2') return wrap(`<rect x="2" y="4" width="12" height="9" fill="#c7a96b"/><rect x="5" y="6" width="6" height="5" fill="#3a2f1d"/>`);
+      if (type === 'mold3') return wrap(`<rect x="3" y="4" width="10" height="9" fill="#e6c45c"/><rect x="6" y="5" width="4" height="6" fill="#5e4516"/>`);
+      if (type === 'mold4') return wrap(`<rect x="2" y="4" width="12" height="9" fill="#8b9ab0"/><rect x="5" y="6" width="6" height="5" fill="#161d26"/><rect x="3" y="5" width="1" height="1" fill="#fff"/>`);
+      if (type === 'mold5') return wrap(`<rect x="2" y="3" width="12" height="10" fill="#50627a"/><rect x="5" y="5" width="6" height="6" fill="#f2be5c"/><rect x="7" y="7" width="2" height="2" fill="#1a222d"/>`);
+      return wrap(`<rect x="4" y="4" width="8" height="8" fill="${c1}"/>`);
+    }
+
+    // ===== データ =====
+    const AXES = [
+      { k: 'hardness', l: '硬さ' },
+      { k: 'toughness', l: '粘り' },
+      { k: 'heatRes', l: '耐熱' },
+      { k: 'corrosionRes', l: '耐食' },
+      { k: 'manaCond', l: '魔伝' },
+      { k: 'heatCond', l: '熱伝' },
+    ];
+    const METALS = {
+      copper: { name: '銅', color: '#d97e46', axes: { hardness: 8, toughness: 58, heatRes: 40, corrosionRes: 40, manaCond: 72, heatCond: 74 } },
+      tin:    { name: '錫', color: '#a5bfcf', axes: { hardness: 3, toughness: 24, heatRes: 8,  corrosionRes: 54, manaCond: 18, heatCond: 22 } },
+      iron:   { name: '鉄', color: '#9ba4b0', axes: { hardness: 20, toughness: 64, heatRes: 52, corrosionRes: 22, manaCond: 26, heatCond: 46 } },
+      steel:  { name: '鋼', color: '#6b7d94', axes: { hardness: 40, toughness: 52, heatRes: 60, corrosionRes: 30, manaCond: 24, heatCond: 42 } },
+    };
+    const MOLDS = [
+      { rank: 1, icon: 'mold1', short: '石型', maxQ: 1, extra: null, parts: [['sword','剣刃'], ['pick','鶴嘴']] },
+      { rank: 2, icon: 'mold2', short: '砂型', maxQ: 2, extra: { k:'sand', n:'砂', q:4 }, parts: [['sword','剣刃'], ['pick','鶴嘴'], ['great','大剣'], ['armor','胴']] },
+      { rank: 3, icon: 'mold3', short: '蝋型', maxQ: 3, extra: { k:'wax', n:'蝋', q:3 }, parts: [['sword','剣刃'], ['pick','鶴嘴'], ['gun','銃身'], ['ring','指輪']] },
+      { rank: 4, icon: 'mold4', short: '金型', maxQ: 4, extra: null, discount: 0.9, parts: [['sword','剣刃'], ['pick','鶴嘴'], ['great','大剣'], ['gun','銃身']] },
+      { rank: 5, icon: 'mold5', short: '機械', maxQ: 5, extra: null, parts: [['sword','剣刃'], ['pick','鶴嘴'], ['great','大剣'], ['gun','銃身'], ['core','核枠']] },
+    ];
+    const QMULT = [0, 1.0, 1.3, 1.45, 1.56, 1.64];
+    const HEATS = [
+      { id: 'none', icon: '⚪', name: '未処理', coal: 0, oil: 0, d: { hardness: 0, toughness: 0, heatRes: 0, corrosionRes: 0, manaCond: 0, heatCond: 0 } },
+      { id: 'quench', icon: '💧', name: '焼入れ', coal: 2, oil: 1, d: { hardness: 18, toughness: -18, heatRes: 4, corrosionRes: -2, manaCond: 0, heatCond: -2 } },
+      { id: 'temper', icon: '🔥💧', name: '焼戻し', coal: 4, oil: 1, d: { hardness: 12, toughness: -4, heatRes: 6, corrosionRes: 2, manaCond: 0, heatCond: 0 } },
+    ];
+
+    function calcCuSn(tin) {
+      const cu = 100 - tin;
+      const hT = { 0:8, 10:12, 20:15, 30:18, 40:14, 50:10 };
+      const tT = { 0:58, 10:48, 20:26, 30:12, 40:8, 50:8 };
+      const hardness = tin <= 50 ? hT[tin] : Math.round(10 + (3 - 10) * (tin - 50) / 50);
+      const toughness = tin <= 50 ? tT[tin] : Math.round(8 + (24 - 8) * (tin - 50) / 50);
+      const l = (a, b) => Math.round((a * cu + b * tin) / 100);
+      return {
+        hardness, toughness,
+        heatRes: l(40, 8), corrosionRes: l(40, 54), manaCond: l(72, 18), heatCond: l(74, 22),
+      };
+    }
+    function alloyMeta(tin) {
+      if (tin === 10) return { name: '青銅', color: '#c88b46', named: true, trait: 'バランス' };
+      if (tin === 20 || tin === 30) return { name: '鐘青銅', color: '#dbb76b', named: true, trait: '響き' };
+      return { name: `銅錫 ${100-tin}:${tin}`, color: '#a8b5be', named: false, trait: '' };
+    }
+
+    function initState() {
+      return {
+        view: 'casting',
+        tier: 3,
+        tin: 10,
+        mold: 2,
+        partIcon: 'sword',
+        partName: '剣刃',
+        q: 2,
+        cnt: 1,
+        showAll: false,
+        inv: { copper: 90, tin: 50, sand: 20, wax: 12, coal: 24, oil: 10, native: 15 },
+        ingots: [
+          { id: 'i_br10', name: '青銅', ratio: '90:10', color: '#c88b46', qty: 6, axes: calcCuSn(10), trait: 'バランス' },
+          { id: 'i_bell', name: '鐘青銅', ratio: '80:20', color: '#dbb76b', qty: 4, axes: calcCuSn(20), trait: '響き' },
+          { id: 'i_iron', name: '鉄', ratio: 'Fe', color: '#9ba4b0', qty: 5, axes: { ...METALS.iron.axes }, trait: '磁性' },
+          { id: 'i_steel', name: '鋼', ratio: 'Fe+C', color: '#6b7d94', qty: 5, axes: { ...METALS.steel.axes }, trait: '鋭さ' },
+          { id: 'i_w', name: 'W鋼', ratio: 'W+C', color: '#4d6485', qty: 3, axes: { hardness: 78, toughness: 44, heatRes: 88, corrosionRes: 42, manaCond: 18, heatCond: 35 }, trait: '耐熱' },
+        ],
+        parts: [
+          { id: 'p_cb', icon: 'sword', name: '青銅 剣刃', method: 'cast', heat: 'none', steel: false, q: 2, color: '#c88b46', axes: calcCuSn(10) },
+          { id: 'p_sb', icon: 'sword', name: '鋼 剣刃', method: 'forge', heat: 'none', steel: true, q: 3, color: '#6b7d94', axes: { hardness: 46, toughness: 44, heatRes: 60, corrosionRes: 30, manaCond: 24, heatCond: 42 } },
+          { id: 'p_sp', icon: 'pick',  name: '鋼 鶴嘴', method: 'forge', heat: 'quench', steel: true, q: 2, color: '#6b7d94', axes: { hardness: 46, toughness: 44, heatRes: 60, corrosionRes: 30, manaCond: 24, heatCond: 42 } },
+        ],
+        fType: 'ingot',
+        fSrc: 'i_steel',
+        fPartIcon: 'sword',
+        fPartName: '剣刃',
+        fQ: 2,
+        hPart: 'p_sb',
+        hTarget: 'temper',
+        lEdge: 'i_w',
+        lCore: 'i_iron',
+        lPartIcon: 'great',
+        lPartName: '大剣',
+        lQ: 3,
+        fxTimer: 0,
+      };
+    }
+
+    let st = initState();
+    let stageCanvas = null;
+    let animTick = 0;
+
+    function toast(msg) { document.getElementById('toast').textContent = msg; }
+
+    // ===== ライブピクセル設備アニメーション（中央ステージ） =====
+    function drawStage() {
+      animTick += 0.08;
+      if (st.fxTimer > 0) st.fxTimer = Math.max(0, st.fxTimer - 0.04);
+      if (stageCanvas) {
+        const ctx = stageCanvas.getContext('2d');
+        const w = stageCanvas.width = 240;
+        const h = stageCanvas.height = 140;
+        ctx.imageSmoothingEnabled = false;
+        ctx.clearRect(0, 0, w, h);
+
+        // 背景のほのかな光
+        const glow = ctx.createRadialGradient(120, 88, 10, 120, 88, 95);
+        const gCol = st.view === 'heat' ? 'rgba(80,170,255,0.22)' : (st.view === 'laminate' ? 'rgba(180,120,255,0.20)' : 'rgba(255,145,60,0.22)');
+        glow.addColorStop(0, gCol);
+        glow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, w, h);
+
+        // 床ライン
+        ctx.fillStyle = '#252c37';
+        ctx.fillRect(0, 114, w, 26);
+        ctx.fillStyle = '#3b4557';
+        ctx.fillRect(0, 114, w, 2);
+
+        if (st.view === 'casting' || st.view === 'ingot') {
+          const meta = alloyMeta(st.tin);
+          // 炉の炎
+          for (let i = 0; i < 6; i++) {
+            const fh = 8 + Math.sin(animTick * 2 + i * 1.3) * 4;
+            ctx.fillStyle = i % 2 === 0 ? '#ff7b29' : '#ffd25a';
+            ctx.fillRect(88 + i * 10, 104 - fh, 8, fh);
+          }
+          // るつぼ本体
+          ctx.fillStyle = '#4c5461';
+          ctx.fillRect(82, 46, 76, 48);
+          ctx.fillStyle = '#262b33';
+          ctx.fillRect(88, 52, 64, 34);
+          // 溶けた金属（湯面）
+          ctx.fillStyle = meta.color;
+          const wave = Math.round(Math.sin(animTick) * 2);
+          ctx.fillRect(88, 60 + wave, 64, 26 - wave);
+          ctx.fillStyle = 'rgba(255,255,255,0.35)';
+          ctx.fillRect(94, 62 + wave, 22, 3);
+
+          // 注ぎ口＆下の型
+          const moldColor = st.view === 'ingot' ? '#5e6a7c' : ['#6b7280','#c7a96b','#e6c45c','#8b9ab0','#50627a'][st.mold - 1];
+          ctx.fillStyle = moldColor;
+          ctx.fillRect(92, 98, 56, 18);
+          ctx.fillStyle = '#151922';
+          ctx.fillRect(102, 102, 36, 10);
+
+          // 実行時フラッシュ（流し込み）
+          if (st.fxTimer > 0) {
+            ctx.fillStyle = '#ffdf85';
+            ctx.fillRect(116, 86, 8, 24);
+            ctx.fillStyle = meta.color;
+            ctx.fillRect(102, 102, 36, 10);
+          }
+        } else if (st.view === 'forging') {
+          // 鉄の金床
+          ctx.fillStyle = '#536073';
+          ctx.fillRect(72, 74, 96, 16);
+          ctx.fillRect(58, 76, 16, 10);
+          ctx.fillRect(90, 90, 60, 14);
+          ctx.fillRect(78, 104, 84, 12);
+          ctx.fillStyle = '#7b8ca3';
+          ctx.fillRect(72, 74, 96, 3);
+          // 赤熱した素材
+          ctx.fillStyle = st.fxTimer > 0 ? '#fff0a6' : '#f07c3e';
+          ctx.fillRect(98, 66, 44, 8);
+          // ハンマー（実行時に振り下ろす）
+          const hy = st.fxTimer > 0 ? 44 : 26 + Math.round(Math.sin(animTick * 0.9) * 3);
+          ctx.fillStyle = '#8b5e34';
+          ctx.fillRect(130, hy + 8, 36, 6);
+          ctx.fillStyle = '#9aa8bd';
+          ctx.fillRect(110, hy, 24, 18);
+          if (st.fxTimer > 0) {
+            ctx.fillStyle = '#ffe57f';
+            for (let i = 0; i < 8; i++) {
+              const sx = 120 + Math.cos(i * 0.9) * (26 * (1 - st.fxTimer));
+              const sy = 68 - Math.abs(Math.sin(i * 1.1)) * (26 * (1 - st.fxTimer));
+              ctx.fillRect(Math.round(sx), Math.round(sy), 3, 3);
+            }
+          }
+        } else if (st.view === 'heat') {
+          // 急冷槽
+          ctx.fillStyle = '#3d4c5e';
+          ctx.fillRect(68, 72, 104, 44);
+          ctx.fillStyle = st.hTarget === 'quench' ? '#3ba4f0' : (st.hTarget === 'temper' ? '#e88b3a' : '#2a3545');
+          ctx.fillRect(74, 80, 92, 30);
+          // 刃を浸す演出
+          const dip = st.fxTimer > 0 ? 14 : Math.round(Math.sin(animTick) * 2);
+          ctx.fillStyle = '#c8d6e8';
+          ctx.fillRect(116, 34 + dip, 8, 52);
+          ctx.fillStyle = '#6e5234';
+          ctx.fillRect(110, 30 + dip, 20, 6);
+          if (st.fxTimer > 0 || st.hTarget !== 'none') {
+            ctx.fillStyle = 'rgba(220,242,255,0.55)';
+            for (let i = 0; i < 5; i++) {
+              const y = 76 - ((animTick * 12 + i * 11) % 34);
+              ctx.fillRect(92 + i * 14, Math.round(y), 6, 6);
+            }
+          }
+        } else {
+          // 積層（2色断面ズーム）
+          const edge = st.ingots.find(i => i.id === st.lEdge) || st.ingots[0];
+          const core = st.ingots.find(i => i.id === st.lCore) || st.ingots[2];
+          // 外側（刃先）
+          ctx.fillStyle = edge.color;
+          ctx.fillRect(92, 34, 56, 70);
+          // 内側（芯材）
+          ctx.fillStyle = core.color;
+          ctx.fillRect(106, 44, 28, 52);
+          // 境界ハイライト
+          ctx.fillStyle = 'rgba(255,255,255,0.35)';
+          ctx.fillRect(94, 36, 4, 64);
+          ctx.fillStyle = '#fff';
+          ctx.font = 'bold 10px sans-serif';
+          ctx.fillText('刃先', 62, 72);
+          ctx.fillText('芯', 156, 72);
+        }
+      }
+      requestAnimationFrame(drawStage);
+    }
+
+    // ===== 描画 =====
+    function render() {
+      document.body.className = st.view === 'forging' ? 't-forge' : (st.view === 'heat' ? 't-heat' : (st.view === 'laminate' ? 't-lam' : ''));
+      document.querySelectorAll('#tabs .stab').forEach(b => b.classList.toggle('active', b.dataset.view === st.view));
+      document.getElementById('tierVal').textContent = `T${st.tier}`;
+
+      const totIng = st.ingots.reduce((s, i) => s + i.qty, 0);
+      document.getElementById('quickInv').textContent = `銅${st.inv.copper} 錫${st.inv.tin} 砂${st.inv.sand} 蝋${st.inv.wax} 炭${st.inv.coal} 塊${totIng}`;
+
+      if (st.view === 'casting' || st.view === 'ingot') renderCrucible(st.view === 'ingot');
+      else if (st.view === 'forging') renderForging();
+      else if (st.view === 'heat') renderHeat();
+      else renderLaminate();
+
+      stageCanvas = document.getElementById('stageCv');
+    }
+
+    // --- 1 & 2. 鋳造 / インゴット ---
+    function renderCrucible(isIngot) {
+      const L = document.getElementById('colLeft');
+      const C = document.getElementById('colCenter');
+      const R = document.getElementById('colRight');
+
+      const mold = MOLDS.find(m => m.rank === st.mold) || MOLDS[0];
+      if (!mold.parts.some(p => p[0] === st.partIcon)) {
+        st.partIcon = mold.parts[0][0];
+        st.partName = mold.parts[0][1];
+      }
+      const maxQ = Math.min(st.tier, mold.maxQ);
+      if (!isIngot && st.q > maxQ) st.q = maxQ;
+
+      const cuPct = 100 - st.tin;
+      const meta = alloyMeta(st.tin);
+      const axes = calcCuSn(st.tin);
+      const baseM = cuPct >= st.tin ? METALS.copper : METALS.tin;
+
+      const disc = (!isIngot && mold.discount) ? mold.discount : 1;
+      const perItem = isIngot ? 10 : Math.round(st.q * 10 * disc);
+      const nCu = Math.round(perItem * cuPct / 100);
+      const nSn = perItem - nCu;
+      let maxCnt = Math.min(Math.floor(st.inv.copper / Math.max(1, nCu)), Math.floor(st.inv.tin / Math.max(1, nSn)));
+      if (!isIngot && mold.extra) maxCnt = Math.min(maxCnt, Math.floor(st.inv[mold.extra.k] / mold.extra.q));
+      if (st.cnt > Math.max(1, maxCnt)) st.cnt = Math.max(1, maxCnt);
+
+      const tCu = nCu * st.cnt, tSn = nSn * st.cnt;
+      const tEx = (!isIngot && mold.extra) ? mold.extra.q * st.cnt : 0;
+      const ok = maxCnt >= st.cnt && st.cnt >= 1;
+
+      L.innerHTML = `
+        <div class="sec-label"><span>金属スロット</span><span>2種</span></div>
+        <div class="slot-grid">
+          <button class="slot active">${svgIcon('ingot', METALS.copper.color)}<span class="slot-name">銅</span><span class="slot-qty">${st.inv.copper}</span></button>
+          <button class="slot active">${svgIcon('ingot', METALS.tin.color)}<span class="slot-name">錫</span><span class="slot-qty">${st.inv.tin}</span></button>
+          <button class="slot" disabled><span class="slot-tag">鍛</span>${svgIcon('ingot', METALS.iron.color)}<span class="slot-name">鉄</span></button>
+          <button class="slot" disabled><span class="slot-tag">鍛</span>${svgIcon('ingot', METALS.steel.color)}<span class="slot-name">鋼</span></button>
+        </div>
+
+        ${!isIngot ? `
+          <div class="sec-label"><span>型（上限 T${st.tier} / 型${mold.maxQ}）</span><span style="color:var(--gold)">最大${maxQ}段</span></div>
+          <div class="slot-grid">
+            ${MOLDS.map(m => `
+              <button class="slot ${m.rank === st.mold ? 'active' : ''}" data-mold="${m.rank}">
+                <span class="slot-tag">${m.rank}</span>
+                ${svgIcon(m.icon)}
+                <span class="slot-name">${m.short}</span>
+                ${m.extra ? `<span class="slot-tag" style="left:auto; right:3px; color:#d7e3f5;">${m.extra.n}${m.extra.q}</span>` : (m.discount ? `<span class="slot-tag" style="left:auto; right:3px; color:#7be098;">-10%</span>` : '')}
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="sec-label"><span>パーツ形状</span></div>
+          <div class="slot-grid">
+            ${mold.parts.map(([ic, nm]) => `
+              <button class="slot ${ic === st.partIcon ? 'active' : ''}" data-part="${ic}" data-pname="${nm}">
+                ${svgIcon(ic, meta.color)}
+                <span class="slot-name">${nm}</span>
+              </button>
+            `).join('')}
+          </div>
+        ` : `
+          <div class="sec-label"><span>出力</span><span style="color:#7cc4ff">品質なし・10本/個</span></div>
+          <div class="slot-grid">
+            <button class="slot active">${svgIcon('ingot', meta.color)}<span class="slot-name">${meta.name}塊</span><span class="slot-qty">10</span></button>
+          </div>
+        `}
+      `;
+
+      C.innerHTML = `
+        <div class="stage-box">
+          <canvas id="stageCv"></canvas>
+          <div class="stage-overlay-top">
+            <span class="stage-pill">${meta.name} ${cuPct}:${st.tin}</span>
+            <div class="mode-toggle">
+              <button class="${!isIngot ? 'active' : ''}" data-cmode="casting">鋳造</button>
+              <button class="${isIngot ? 'active' : ''}" data-cmode="ingot">インゴット</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="molten-wrap">
+          <div class="sec-label">
+            <span style="color:#f0a36f">銅 ${cuPct}%</span>
+            <span style="color:var(--gold)">${meta.named ? '★ 当たり区画' : '配合比'}</span>
+            <span style="color:#b8d4e6">錫 ${st.tin}%</span>
+          </div>
+          <div class="molten-bar-row">
+            <button class="sq-btn" id="rDn" ${st.tin <= 10 ? 'disabled' : ''}>◀</button>
+            <div class="molten-track">
+              ${[10,20,30,40,50,60,70,80,90].map(p => {
+                const bg = p <= st.tin ? '#7da6c2' : '#c76e38';
+                return `<button class="m-seg ${p <= 30 ? 'zone' : ''} ${st.tin === p ? 'active' : ''}" data-tin="${p}" style="background:${bg}">${p}</button>`;
+              }).join('')}
+            </div>
+            <button class="sq-btn" id="rUp" ${st.tin >= 90 ? 'disabled' : ''}>▶</button>
+          </div>
+        </div>
+
+        ${!isIngot ? `
+          <div>
+            <div class="sec-label" style="margin-bottom:4px;"><span>品質（1段＝10本）</span><span style="color:var(--gold)">×${QMULT[st.q].toFixed(2)}</span></div>
+            <div class="pip-bar">
+              ${[1,2,3,4,5].map(r => `
+                <button class="pip-btn ${r <= st.q ? 'filled' : ''}" data-q="${r}" ${r > maxQ ? 'disabled' : ''}>
+                  ${r > maxQ ? '🔒' : `★${r}`}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="count-row">
+          <span>個数（最大 ${maxCnt}）</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button class="sq-btn" id="cDn" ${st.cnt <= 1 ? 'disabled' : ''}>−</button>
+            <span style="min-width:24px; text-align:center;">${st.cnt}</span>
+            <button class="sq-btn" id="cUp" ${st.cnt >= Math.max(1, maxCnt) ? 'disabled' : ''}>＋</button>
+          </div>
+        </div>
+      `;
+
+      // 右パネル：色なし矢印＋消費チップ＋CTA
+      const diffs = AXES.map(a => ({ l: a.l, d: axes[a.k] - baseM.axes[a.k], v: axes[a.k] })).sort((a,b) => Math.abs(b.d) - Math.abs(a.d));
+      const pos = diffs.filter(x => x.d > 0), neg = diffs.filter(x => x.d < 0);
+      const top = [...pos.slice(0, 2), ...neg.slice(0, 3 - Math.min(2, pos.length))];
+
+      R.innerHTML = `
+        <div style="display:flex; align-items:center; gap:10px; background:#141920; border:2px solid #48566b; border-radius:5px; padding:8px;">
+          <div style="width:46px; height:46px; background:#0f131a; border:2px solid #596880; border-radius:4px; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+            ${svgIcon(isIngot ? 'ingot' : st.partIcon, meta.color)}
+          </div>
+          <div style="min-width:0;">
+            <div style="font-size:13.5px; font-weight:900; color:var(--gold);">${isIngot ? `${meta.name}インゴット` : `${meta.name} ${st.partName}`}</div>
+            <div style="font-size:11px; color:var(--muted); margin-top:2px;">${isIngot ? '配合のみ保存・10本/個' : `${mold.short} ・ ★${st.q}（×${QMULT[st.q].toFixed(2)}）`}</div>
+          </div>
+        </div>
+        <div class="sec-label"><span>純${baseM.name}比 予告</span><button class="icon-btn" id="togAxes" style="padding:2px 6px; font-size:10px;">${st.showAll ? '閉じる' : '6軸'}</button></div>
+        <div class="arrow-chips">
+          ${top.map(x => `<span class="achip">${x.d > 0 ? '↑' : '↓'} ${x.l}</span>`).join('')}
+          ${meta.trait ? `<span class="achip" style="border-color:var(--gold); color:#ffe7a8;">✦ ${meta.trait}</span>` : ''}
+        </div>
+
+        ${st.showAll ? `
+          <div class="stat-grid">
+            ${AXES.map(a => `
+              <div class="stat-row">
+                <span>${a.l}</span>
+                <div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, axes[a.k])}%"></div></div>
+                <span class="val-num">${axes[a.k]}</span>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <div class="sec-label"><span>消費</span></div>
+        <div class="cost-chips">
+          <span class="cchip ${st.inv.copper >= tCu ? 'ok' : 'ng'}">銅 ${tCu}/${st.inv.copper}</span>
+          <span class="cchip ${st.inv.tin >= tSn ? 'ok' : 'ng'}">錫 ${tSn}/${st.inv.tin}</span>
+          ${(!isIngot && mold.extra) ? `<span class="cchip ${st.inv[mold.extra.k] >= tEx ? 'ok' : 'ng'}">${mold.extra.n} ${tEx}/${st.inv[mold.extra.k]}</span>` : ''}
+        </div>
+
+        <button class="action-btn" id="execBtn" ${ok ? '' : 'disabled'}>
+          ${isIngot ? `🧱 インゴット ×${st.cnt}` : `🔥 ${mold.short}で ${st.partName} ×${st.cnt}`}
+        </button>
+      `;
+
+      // Bind
+      L.querySelectorAll('[data-mold]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.mold = +b.dataset.mold; render(); }));
+      L.querySelectorAll('[data-part]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.partIcon = b.dataset.part; st.partName = b.dataset.pname; render(); }));
+      C.querySelectorAll('[data-cmode]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.view = b.dataset.cmode; render(); }));
+      C.querySelectorAll('[data-tin]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.tin = +b.dataset.tin; render(); }));
+      C.querySelector('#rDn').addEventListener('click', () => { sfx('tap'); st.tin = Math.max(10, st.tin - 10); render(); });
+      C.querySelector('#rUp').addEventListener('click', () => { sfx('tap'); st.tin = Math.min(90, st.tin + 10); render(); });
+      C.querySelectorAll('[data-q]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.q = +b.dataset.q; render(); }));
+      C.querySelector('#cDn').addEventListener('click', () => { sfx('tap'); st.cnt = Math.max(1, st.cnt - 1); render(); });
+      C.querySelector('#cUp').addEventListener('click', () => { sfx('tap'); st.cnt = Math.min(Math.max(1, maxCnt), st.cnt + 1); render(); });
+      R.querySelector('#togAxes').addEventListener('click', () => { sfx('tap'); st.showAll = !st.showAll; render(); });
+      R.querySelector('#execBtn').addEventListener('click', () => {
+        if (!ok) return;
+        sfx('cast'); st.fxTimer = 1;
+        st.inv.copper -= tCu; st.inv.tin -= tSn;
+        if (!isIngot && mold.extra) st.inv[mold.extra.k] -= tEx;
+        if (isIngot) {
+          const rStr = `${cuPct}:${st.tin}`;
+          const ex = st.ingots.find(i => i.ratio === rStr);
+          if (ex) ex.qty += st.cnt;
+          else st.ingots.push({ id: 'i_' + Date.now(), name: meta.name, ratio: rStr, color: meta.color, qty: st.cnt, axes, trait: meta.trait });
+          toast(`🧱 ${meta.name}インゴット ×${st.cnt} 完成`);
+        } else {
+          st.parts.unshift({ id: 'p_' + Date.now(), icon: st.partIcon, name: `${meta.name} ${st.partName}`, method: 'cast', heat: 'none', steel: false, q: st.q, color: meta.color, axes });
+          toast(`🔥 ${meta.name} ${st.partName}（★${st.q}）を鋳造！`);
+        }
+        render();
+      });
+    }
+
+    // --- 3. 鍛造（金床） ---
+    function renderForging() {
+      const L = document.getElementById('colLeft');
+      const C = document.getElementById('colCenter');
+      const R = document.getElementById('colRight');
+
+      const casts = st.parts.filter(p => p.method === 'cast');
+      let bAxes = METALS.steel.axes, label = '', col = '#6b7d94', avail = 0, maxQ = 5, isRework = false, isSteel = false;
+
+      if (st.fType === 'native') {
+        bAxes = METALS.copper.axes; label = '自然銅'; col = METALS.copper.color;
+        avail = st.inv.native; maxQ = Math.min(3, Math.floor(avail / 5));
+      } else if (st.fType === 'rework') {
+        isRework = true;
+        const p = casts.find(x => x.id === st.fSrc) || casts[0];
+        if (p) { st.fSrc = p.id; bAxes = p.axes; label = p.name; col = p.color; avail = 1; maxQ = p.q; }
+      } else {
+        const ing = st.ingots.find(x => x.id === st.fSrc) || st.ingots[0];
+        st.fSrc = ing.id; bAxes = ing.axes; label = ing.name; col = ing.color;
+        avail = ing.qty; maxQ = Math.min(st.tier, 5); isSteel = ing.id.includes('steel') || ing.id.includes('w');
+      }
+      if (!isRework && st.fQ > Math.max(1, maxQ)) st.fQ = Math.max(1, maxQ);
+
+      const fAxes = { ...bAxes, hardness: bAxes.hardness + 6, toughness: Math.max(4, bAxes.toughness - 8) };
+      const need = isRework ? 0 : (st.fType === 'native' ? st.fQ * 5 : st.fQ);
+      const ok = isRework ? avail >= 1 : avail >= need;
+
+      L.innerHTML = `
+        <div class="sec-label">
+          <span>素材</span>
+          <div class="mode-toggle" style="position:static;">
+            <button class="${st.fType==='ingot'?'active':''}" data-ft="ingot">塊</button>
+            <button class="${st.fType==='native'?'active':''}" data-ft="native">自然銅</button>
+            <button class="${st.fType==='rework'?'active':''}" data-ft="rework">叩き直</button>
+          </div>
+        </div>
+        <div class="slot-grid">
+          ${st.fType === 'ingot' ? st.ingots.map(i => `
+            <button class="slot ${i.id === st.fSrc ? 'active' : ''}" data-fs="${i.id}">
+              ${svgIcon('ingot', i.color)}<span class="slot-name">${i.name}</span><span class="slot-qty">${i.qty}</span>
+            </button>
+          `).join('') : st.fType === 'native' ? `
+            <button class="slot active">${svgIcon('ore', METALS.copper.color)}<span class="slot-name">自然銅</span><span class="slot-qty">${st.inv.native}</span></button>
+          ` : (casts.length ? casts.map(p => `
+            <button class="slot ${p.id === st.fSrc ? 'active' : ''}" data-fs="${p.id}">
+              <span class="slot-tag">上書</span>${svgIcon(p.icon, p.color)}<span class="slot-name">${p.name}</span>
+            </button>
+          `).join('') : '<span style="color:var(--muted); grid-column:1/-1;">鋳造パーツなし</span>')}
+        </div>
+
+        ${!isRework ? `
+          <div class="sec-label"><span>パーツ形状</span></div>
+          <div class="slot-grid">
+            ${[['sword','剣刃'],['pick','鶴嘴'],['great','大剣'],['armor','胴']].map(([ic, nm]) => `
+              <button class="slot ${ic === st.fPartIcon ? 'active' : ''}" data-fp="${ic}" data-fpn="${nm}">
+                ${svgIcon(ic, col)}<span class="slot-name">${nm}</span>
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
+      `;
+
+      C.innerHTML = `
+        <div class="stage-box">
+          <canvas id="stageCv"></canvas>
+          <div class="stage-overlay-top">
+            <span class="stage-pill">🔨 ${label || '未選択'}</span>
+            ${isRework ? '<span class="stage-pill" style="color:#f5a08c">上書き（加算なし）</span>' : '<span class="stage-pill">選択のみ</span>'}
+          </div>
+        </div>
+
+        ${!isRework ? `
+          <div>
+            <div class="sec-label" style="margin-bottom:4px;"><span>投入数（＝品質）</span><span style="color:var(--gold)">×${QMULT[st.fQ].toFixed(2)}</span></div>
+            <div class="pip-bar">
+              ${[1,2,3,4,5].map(r => `<button class="pip-btn ${r <= st.fQ ? 'filled' : ''}" data-fq="${r}" ${r > maxQ ? 'disabled' : ''}>${r > maxQ ? '🔒' : `★${r}`}</button>`).join('')}
+            </div>
+          </div>
+        ` : ''}
+      `;
+
+      R.innerHTML = `
+        <div class="sec-label"><span>鋳造 → 鍛造 比較</span><span style="color:var(--gold)">+鋭さ</span></div>
+        <div class="stat-grid">
+          ${AXES.map(a => {
+            const b = bAxes[a.k], af = fAxes[a.k], d = af - b;
+            return `<div class="stat-row">
+              <span>${a.l}</span>
+              <div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, af)}%"></div></div>
+              <span class="val-num ${d>0?'up':(d<0?'dn':'')}">${b}→${af}</span>
+            </div>`;
+          }).join('')}
+        </div>
+
+        <div class="cost-chips">
+          <span class="cchip ${ok ? 'ok' : 'ng'}">${isRework ? '対象パーツ' : `${label} ${need}/${avail}`}</span>
+        </div>
+
+        <button class="action-btn" id="execForge" ${ok ? '' : 'disabled'}>
+          🔨 ${isRework ? '鍛造状態へ上書き' : `${st.fPartName} を鍛造`}
+        </button>
+      `;
+
+      L.querySelectorAll('[data-ft]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.fType = b.dataset.ft; render(); }));
+      L.querySelectorAll('[data-fs]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.fSrc = b.dataset.fs; render(); }));
+      L.querySelectorAll('[data-fp]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.fPartIcon = b.dataset.fp; st.fPartName = b.dataset.fpn; render(); }));
+      C.querySelectorAll('[data-fq]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.fQ = +b.dataset.fq; render(); }));
+      R.querySelector('#execForge').addEventListener('click', () => {
+        if (!ok) return;
+        sfx('forge'); st.fxTimer = 1;
+        if (isRework) {
+          const p = st.parts.find(x => x.id === st.fSrc);
+          if (p) { p.method = 'forge'; p.axes = fAxes; toast(`🔨 ${p.name} を鍛造状態に上書き！`); }
+        } else {
+          if (st.fType === 'native') st.inv.native -= need;
+          else { const i = st.ingots.find(x => x.id === st.fSrc); if (i) i.qty -= need; }
+          st.parts.unshift({ id: 'p_' + Date.now(), icon: st.fPartIcon, name: `${label} ${st.fPartName}`, method: 'forge', heat: 'none', steel: isSteel, q: st.fQ, color: col, axes: fAxes });
+          toast(`🔨 ${label} ${st.fPartName}（★${st.fQ}）を鍛造！`);
+        }
+        render();
+      });
+    }
+
+    // --- 4. 熱処理（金床・鋼） ---
+    function renderHeat() {
+      const L = document.getElementById('colLeft');
+      const C = document.getElementById('colCenter');
+      const R = document.getElementById('colRight');
+
+      const steels = st.parts.filter(p => p.steel);
+      const p = steels.find(x => x.id === st.hPart) || steels[0];
+      if (p) st.hPart = p.id;
+      const cur = HEATS.find(h => h.id === (p ? p.heat : 'none')) || HEATS[0];
+      const tgt = HEATS.find(h => h.id === st.hTarget) || HEATS[2];
+
+      const applyH = (base, h) => {
+        const o = {};
+        for (const a of AXES) o[a.k] = Math.max(1, base[a.k] + (h.d[a.k] || 0));
+        return o;
+      };
+      const bA = p ? applyH(p.axes, cur) : METALS.steel.axes;
+      const aA = p ? applyH(p.axes, tgt) : METALS.steel.axes;
+      const same = p && p.heat === tgt.id;
+      const ok = Boolean(p) && !same && st.inv.coal >= tgt.coal && st.inv.oil >= tgt.oil;
+
+      L.innerHTML = `
+        <div class="sec-label"><span>鋼パーツ</span><span>${steels.length}</span></div>
+        <div class="slot-grid">
+          ${steels.map(sp => {
+            const hs = HEATS.find(h => h.id === sp.heat);
+            return `<button class="slot ${sp.id === st.hPart ? 'active' : ''}" data-hp="${sp.id}">
+              <span class="slot-tag">${hs.icon}</span>${svgIcon(sp.icon, sp.color)}<span class="slot-name">${sp.name}</span>
+            </button>`;
+          }).join('')}
+        </div>
+      `;
+
+      C.innerHTML = `
+        <div class="stage-box">
+          <canvas id="stageCv"></canvas>
+          <div class="stage-overlay-top">
+            <span class="stage-pill">${cur.name} → ${tgt.name}</span>
+            <span class="stage-pill" style="color:#9fd4ff">状態切替のみ</span>
+          </div>
+        </div>
+
+        <div class="heat-toggles">
+          ${HEATS.map(h => `
+            <button class="hcard ${h.id === st.hTarget ? 'active' : ''}" data-ht="${h.id}">
+              <span style="font-size:18px;">${h.icon}</span>
+              <span>${h.name}</span>
+              <span style="font-size:10px; color:var(--muted)">炭${h.coal} 油${h.oil}</span>
+            </button>
+          `).join('')}
+        </div>
+      `;
+
+      R.innerHTML = `
+        <div class="sec-label"><span>実値プレビュー</span></div>
+        <div class="stat-grid">
+          ${AXES.map(a => {
+            const b = bA[a.k], af = aA[a.k], d = af - b;
+            return `<div class="stat-row">
+              <span>${a.l}</span>
+              <div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, af)}%"></div></div>
+              <span class="val-num ${d>0?'up':(d<0?'dn':'')}">${b}→${af}</span>
+            </div>`;
+          }).join('')}
+        </div>
+
+        <div class="cost-chips">
+          <span class="cchip ${st.inv.coal >= tgt.coal ? 'ok' : 'ng'}">炭 ${tgt.coal}/${st.inv.coal}</span>
+          <span class="cchip ${st.inv.oil >= tgt.oil ? 'ok' : 'ng'}">油 ${tgt.oil}/${st.inv.oil}</span>
+        </div>
+
+        <button class="action-btn" id="execHeat" ${ok ? '' : 'disabled'}>
+          ${same ? '現在の状態と同じ' : `💧 ${tgt.name}へ切替`}
+        </button>
+      `;
+
+      L.querySelectorAll('[data-hp]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.hPart = b.dataset.hp; render(); }));
+      C.querySelectorAll('[data-ht]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.hTarget = b.dataset.ht; render(); }));
+      R.querySelector('#execHeat').addEventListener('click', () => {
+        if (!ok) return;
+        sfx('quench'); st.fxTimer = 1;
+        st.inv.coal -= tgt.coal; st.inv.oil -= tgt.oil;
+        p.heat = tgt.id;
+        toast(`💧 ${p.name} →【${tgt.name}】完了`);
+        render();
+      });
+    }
+
+    // --- 5. 積層（金床・後半） ---
+    function renderLaminate() {
+      const L = document.getElementById('colLeft');
+      const C = document.getElementById('colCenter');
+      const R = document.getElementById('colRight');
+
+      const edge = st.ingots.find(i => i.id === st.lEdge) || st.ingots[0];
+      const core = st.ingots.find(i => i.id === st.lCore) || st.ingots[2];
+      const diff = edge.id !== core.id;
+      const syn = (diff && edge.axes.hardness >= 70 && core.axes.toughness >= 50) ? 24 : (diff ? 8 : 0);
+      const res = {
+        hardness: Math.round(edge.axes.hardness * 0.78 + core.axes.hardness * 0.22 + syn),
+        toughness: Math.round(edge.axes.toughness * 0.28 + core.axes.toughness * 0.72 + (diff ? 10 : 0)),
+        heatRes: Math.round(edge.axes.heatRes * 0.7 + core.axes.heatRes * 0.3),
+        corrosionRes: Math.round(edge.axes.corrosionRes * 0.4 + core.axes.corrosionRes * 0.6),
+        manaCond: Math.round((edge.axes.manaCond + core.axes.manaCond) / 2),
+        heatCond: Math.round((edge.axes.heatCond + core.axes.heatCond) / 2),
+      };
+      const over = Object.values(res).some(v => v > 100);
+      const ok = diff && edge.qty >= st.lQ && core.qty >= st.lQ;
+
+      L.innerHTML = `
+        <div class="sec-label"><span>刃先（外側）</span><span style="color:var(--gold)">硬さ重視</span></div>
+        <div class="slot-grid">
+          ${st.ingots.map(i => `
+            <button class="slot ${i.id === edge.id ? 'active' : ''}" data-le="${i.id}">
+              ${svgIcon('ingot', i.color)}<span class="slot-name">${i.name}</span><span class="slot-qty">${i.qty}</span>
+            </button>
+          `).join('')}
+        </div>
+
+        <div class="sec-label"><span>芯材（内側）</span><span style="color:#7be098">粘り重視</span></div>
+        <div class="slot-grid">
+          ${st.ingots.map(i => `
+            <button class="slot ${i.id === core.id ? 'active' : ''}" data-lc="${i.id}">
+              ${svgIcon('ingot', i.color)}<span class="slot-name">${i.name}</span><span class="slot-qty">${i.qty}</span>
+            </button>
+          `).join('')}
+        </div>
+      `;
+
+      C.innerHTML = `
+        <div class="stage-box">
+          <canvas id="stageCv"></canvas>
+          <div class="stage-overlay-top">
+            <span class="stage-pill">${edge.name} × ${core.name}</span>
+            ${over ? '<span class="stage-pill" style="background:#594012">★ 100超え</span>' : ''}
+          </div>
+        </div>
+
+        <div class="slot-grid">
+          ${[['great','大剣'],['sword','剣刃'],['pick','重鶴嘴']].map(([ic, nm]) => `
+            <button class="slot ${ic === st.lPartIcon ? 'active' : ''}" data-lp="${ic}" data-lpn="${nm}">
+              ${svgIcon(ic, edge.color, core.color)}<span class="slot-name">${nm}</span>
+            </button>
+          `).join('')}
+        </div>
+
+        <div>
+          <div class="sec-label" style="margin-bottom:4px;"><span>品質（各${st.lQ}個消費）</span></div>
+          <div class="pip-bar">
+            ${[1,2,3,4,5].map(r => `<button class="pip-btn ${r <= st.lQ ? 'filled' : ''}" data-lq="${r}">★${r}</button>`).join('')}
+          </div>
+        </div>
+      `;
+
+      R.innerHTML = `
+        <div class="sec-label"><span>合成6軸</span>${over ? '<span style="color:var(--gold)">★100+</span>' : ''}</div>
+        <div class="stat-grid">
+          ${AXES.map(a => {
+            const v = res[a.k];
+            return `<div class="stat-row">
+              <span>${a.l}</span>
+              <div class="bar-bg"><div class="bar-fill ${v>100?'gold':''}" style="width:${Math.min(100, v)}%"></div></div>
+              <span class="val-num ${v>100?'up':''}">${v}${v>100?'★':''}</span>
+            </div>`;
+          }).join('')}
+        </div>
+
+        <div class="cost-chips">
+          <span class="cchip ${edge.qty >= st.lQ ? 'ok' : 'ng'}">${edge.name} ${st.lQ}/${edge.qty}</span>
+          <span class="cchip ${core.qty >= st.lQ ? 'ok' : 'ng'}">${core.name} ${st.lQ}/${core.qty}</span>
+        </div>
+
+        <button class="action-btn" id="execLam" ${ok ? '' : 'disabled'}>
+          ${!diff ? '別々の配合を選択' : `⚔ 積層 ${st.lPartName}`}
+        </button>
+      `;
+
+      L.querySelectorAll('[data-le]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.lEdge = b.dataset.le; render(); }));
+      L.querySelectorAll('[data-lc]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.lCore = b.dataset.lc; render(); }));
+      C.querySelectorAll('[data-lp]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.lPartIcon = b.dataset.lp; st.lPartName = b.dataset.lpn; render(); }));
+      C.querySelectorAll('[data-lq]').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.lQ = +b.dataset.lq; render(); }));
+      R.querySelector('#execLam').addEventListener('click', () => {
+        if (!ok) return;
+        sfx('forge'); st.fxTimer = 1;
+        edge.qty -= st.lQ; core.qty -= st.lQ;
+        st.parts.unshift({ id: 'p_' + Date.now(), icon: st.lPartIcon, name: `積層${st.lPartName}`, method: 'forge', heat: 'none', steel: true, q: st.lQ, color: edge.color, axes: res });
+        toast(`⚔ 積層 ${st.lPartName} 完成（硬${res.hardness} / 粘${res.toughness}）`);
+        render();
+      });
+    }
+
+    // Global events
+    document.querySelectorAll('#tabs .stab').forEach(b => b.addEventListener('click', () => { sfx('tap'); st.view = b.dataset.view; render(); }));
+    document.getElementById('tierDn').addEventListener('click', () => { sfx('tap'); st.tier = Math.max(1, st.tier - 1); render(); });
+    document.getElementById('tierUp').addEventListener('click', () => { sfx('tap'); st.tier = Math.min(5, st.tier + 1); render(); });
+    document.getElementById('resetBtn').addEventListener('click', () => { sfx('tap'); const v = st.view; st = initState(); st.view = v; toast('在庫リセット完了'); render(); });
+    document.getElementById('muteBtn').addEventListener('click', (e) => { muted = !muted; e.target.textContent = muted ? '🔇' : '🔊'; });
+
+    window.addEventListener('load', () => {
+      render();
+      requestAnimationFrame(drawStage);
+    });
+  </script>
+</body>
+</html>
