@@ -12,7 +12,7 @@ mkdirSync(outDir, { recursive: true });
 
 const ROCK: Record<string, [number, number, number]> = {
   grass: [86, 160, 70], dirt: [120, 84, 52], sand: [214, 196, 140], stone: [128, 128, 132],
-  sedimentary: [104, 96, 90], hydrothermal: [96, 80, 104], plutonic: [70, 72, 84], hardmode_floor: [40, 30, 50],
+  sedimentary: [104, 96, 90], hydrothermal: [96, 80, 104], plutonic: [70, 72, 84], hardmode_floor: [40, 30, 50], mud: [75, 65, 48], anomalous: [40, 100, 104],
 };
 const BIOME: Record<string, [number, number, number]> = {
   town_plains: [240, 200, 80], riverbank: [80, 160, 230], wetland: [60, 120, 90],

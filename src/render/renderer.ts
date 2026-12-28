@@ -27,6 +27,8 @@ export interface RenderEffects {
   afterimages: readonly Afterimage[];
   heldItem?: HotbarSlot;
   fullbright?: boolean;
+  /** 掘り進みで次に掘るマス（あれば、マウスの枠の代わりにこれを囲む） */
+  digCells?: readonly (readonly [number, number])[];
 }
 
 // ============================================================================
@@ -78,6 +80,8 @@ const ROCK_VISUAL: Record<Exclude<RockId, "air">, RockVisualStyle> = {
   hydrothermal: { edge: "#1e1c2b", hi: "#8480a6", mid: "#504e69", group: "rock" },
   plutonic: { edge: "#13161e", hi: "#5c667d", mid: "#323847", group: "rock" },
   hardmode_floor: { edge: "#0b0812", hi: "#4e4170", mid: "#221c33", group: "rock" },
+  mud: { edge: "#1f1a12", hi: "#7d6d4e", mid: "#55492f", group: "soil" },
+  anomalous: { edge: "#071a1f", hi: "#6fd6c4", mid: "#1f4a4c", group: "rock" },
 };
 
 function drawOrganicBase(
@@ -161,6 +165,24 @@ function buildRockVariant(rock: Exclude<RockId, "air">, variant: number): HTMLCa
         for (let i = 0; i < 6; i++) {
           px(g, Math.floor(r() * 14), Math.floor(r() * 14), r() > 0.5 ? "#545e75" : "#1c2029", 2, 1);
         }
+        break;
+      }
+      case "mud": {
+        drawOrganicBase(g, 1800 + baseSeed, "#40371f", "#55492f", "#6a5c3f", true);
+        const r = seededRng(1850 + baseSeed);
+        for (let i = 0; i < 3; i++) px(g, Math.floor(r() * 12), Math.floor(r() * 15), "#7f8f86", 3, 1); // 水気の照り
+        break;
+      }
+      case "anomalous": {
+        // 青緑の岩に、にじむような赤紫の筋
+        drawOrganicBase(g, 1900 + baseSeed, "#163638", "#1f4a4c", "#2c6563", true);
+        const r = seededRng(1950 + baseSeed);
+        let vx = Math.floor(r() * 12);
+        for (let y = 0; y < 16; y += 2) {
+          px(g, vx, y, r() > 0.4 ? "#7a2f6e" : "#a8489a", 2, 2);
+          vx = Math.max(0, Math.min(14, vx + Math.floor(r() * 3) - 1));
+        }
+        px(g, Math.floor(r() * 15), Math.floor(r() * 15), "#8ff5df", 1, 1);
         break;
       }
       case "hardmode_floor": {
@@ -369,6 +391,8 @@ function ensureTileCaches(): void {
     "hydrothermal",
     "plutonic",
     "hardmode_floor",
+    "mud",
+    "anomalous",
   ];
   const map = {} as Record<Exclude<RockId, "air">, HTMLCanvasElement[]>;
   for (const r of rocks) {
@@ -1697,8 +1721,14 @@ export function renderWorld(
   }
   drawCharacter(ctx, p, p.x, p.y, p.facing, camXi, camYi, false, effects?.heldItem);
 
-  // 9) ホバーカーソル（毎フレーム追従・射程内外で色分け）
-  if (hoverTx >= 0 && hoverTx < state.width && hoverTy >= 0 && hoverTy < state.height) {
+  // 9) 掘り進み：次に掘るマスをまとめて囲む（最初の1マスは明るく）
+  if (effects?.digCells) {
+    effects.digCells.forEach(([tx, ty], i) => {
+      ctx.strokeStyle = i === 0 ? "#ffd57a" : "rgba(255, 213, 122, 0.45)";
+      ctx.lineWidth = i === 0 ? 2 : 1;
+      ctx.strokeRect(tx * BLOCK_PX - camXi + 1, ty * BLOCK_PX - camYi + 1, BLOCK_PX - 2, BLOCK_PX - 2);
+    });
+  } else if (hoverTx >= 0 && hoverTx < state.width && hoverTy >= 0 && hoverTy < state.height) {
     ctx.strokeStyle = inReach ? "#ffd57a" : "rgba(255, 255, 255, 0.35)";
     ctx.lineWidth = inReach ? 2 : 1.5;
     ctx.strokeRect(

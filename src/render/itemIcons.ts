@@ -172,6 +172,8 @@ const ROCK_BLOCK_STYLE: Record<
   hydrothermal: { edge: "#1e1c2b", hi: "#8480a6", dark: "#3e3c52", mid: "#504e69", light: "#676482" },
   plutonic: { edge: "#13161e", hi: "#5c667d", dark: "#252a36", mid: "#323847", light: "#434b5e" },
   hardmode_floor: { edge: "#0b0812", hi: "#4e4170", dark: "#161221", mid: "#221c33", light: "#332b4a" },
+  mud: { edge: "#1f1a12", hi: "#7d6d4e", dark: "#40371f", mid: "#55492f", light: "#6a5c3f" },
+  anomalous: { edge: "#071a1f", hi: "#6fd6c4", dark: "#163638", mid: "#1f4a4c", light: "#2c6563" },
 };
 
 function drawOrganicFill(
