@@ -3,12 +3,11 @@ import { PHYSICS } from "../data/physics";
 import type { RockId } from "../data/rocks";
 import { TREE_CATALOG, type SurfaceBiomeId, type TreeId } from "../data/trees";
 import { SeededRng } from "./rng";
+import { TileStore } from "./tileStore";
 import {
   BLOCK_PX,
-  type BackwallId,
   type StarterEntranceKind,
   type Inventory,
-  type Tile,
   type TreeInstance,
   type WorldState,
 } from "./types";
@@ -306,14 +305,116 @@ function createEmptyInventory(): Inventory {
   };
 }
 
+/** 晶洞の層（大の世界の4つ目の地層）の鉱石プール */
+const CRYSTAL_ORE_POOL = [
+  "quartz",
+  "quartz",
+  "tourmaline",
+  "tourmaline",
+  "fluorite",
+  "lantern_stone",
+  "scheelite",
+  "native_gold",
+  "chromite",
+] as const;
+
+/** 硬床より下（大の世界の異層。専用の岩と鉱石が決まるまでの仮） */
+const ANOMALOUS_ORE_POOL = ["cryo_ore", "cryo_ore", "lantern_stone", "native_gold", "scheelite", "tourmaline"] as const;
+
+interface OreBand {
+  minDepth: number;
+  maxDepth: number;
+  pool: readonly string[];
+}
+
+/** 世界の大きさ（ブロック）。小は今までの世界、大は 2026-12-29 の試し（docs/design.md §4 の広げた案） */
+export const WORLD_SIZES = {
+  small: { width: 320, height: 168 },
+  large: { width: 12000, height: 1200 },
+} as const;
+export type WorldSizeId = keyof typeof WORLD_SIZES;
+
+/** 生成の結果が変わる直しを入れたら上げる（大の世界のセーブは「シード＋差分」なので、版が違うと復元できない） */
+export const GEN_VERSION = 1;
+
+/** 縦方向の決まり（地表からの深さ、ブロック単位） */
+interface DepthProfile {
+  baseSurfaceY: number;
+  /** 地表の高さの上限（y の最小値） */
+  minSurfaceY: number;
+  /** 地層の境目：石→堆積岩→熱水母岩→深成岩→硬床 */
+  sedimentary: number;
+  hydrothermal: number;
+  plutonic: number;
+  floor: number;
+}
+const SMALL_DEPTHS: DepthProfile = {
+  baseSurfaceY: 40, minSurfaceY: 14, sedimentary: 30, hydrothermal: 64, plutonic: 100, floor: 120,
+};
+/** 1層＝約150。石150／堆積岩150／熱水母岩300（後半は晶洞の層）／深成岩150／硬床25／その下は異層（仮） */
+const LARGE_DEPTHS: DepthProfile = {
+  baseSurfaceY: 140, minSurfaceY: 40, sedimentary: 150, hydrothermal: 300, plutonic: 600, floor: 750,
+};
+/** 硬床の厚さ。ここは洞窟で抜けない */
+const LARGE_FLOOR_THICKNESS = 25;
+
+/** 大の世界の鉱石の帯：1つの地層の中を上・中・下などに分け、少しずつ中身を変える */
+const LARGE_ORE_ZONES: readonly OreBand[] = [
+  { minDepth: 5, maxDepth: 15, pool: SHALLOW_ORE_POOL },
+  { minDepth: 16, maxDepth: 60, pool: MID_UPPER_ORE_POOL },
+  { minDepth: 61, maxDepth: 149, pool: MID_LOWER_ORE_POOL },
+  { minDepth: 150, maxDepth: 224, pool: SEDIMENTARY_MID_POOL },
+  { minDepth: 225, maxDepth: 299, pool: DEEP_UPPER_ORE_POOL },
+  { minDepth: 300, maxDepth: 349, pool: HYDRO_UPPER_ORE_POOL },
+  { minDepth: 350, maxDepth: 399, pool: HYDRO_MID_ORE_POOL },
+  { minDepth: 400, maxDepth: 449, pool: HYDRO_DEEP_ORE_POOL },
+  { minDepth: 450, maxDepth: 599, pool: CRYSTAL_ORE_POOL },
+  { minDepth: 600, maxDepth: 679, pool: PLUTONIC_UPPER_ORE_POOL },
+  { minDepth: 680, maxDepth: 749, pool: PLUTONIC_LOWER_ORE_POOL },
+  { minDepth: 775, maxDepth: 1040, pool: ANOMALOUS_ORE_POOL },
+];
+
+/** 大の世界のバイオームの並び：1区間 110〜300 マス。同じものは隣り合わない。町は1つで、世界の中ほど */
+function rollLargeBiomeLayout(rng: SeededRng, width: number): BiomeSegment[] {
+  const others: SurfaceBiomeId[] = ["riverbank", "wetland", "temperate_forest", "highland"];
+  const segs: BiomeSegment[] = [];
+  const townFrom = Math.floor(width * (0.35 + rng.next() * 0.3));
+  let hasTown = false;
+  for (let x = 0; x < width; ) {
+    const prev = segs[segs.length - 1]?.biome;
+    const isTown = !hasTown && x >= townFrom;
+    const biome: SurfaceBiomeId = isTown ? "town_plains" : rng.pick(others.filter((b) => b !== prev));
+    if (isTown) hasTown = true;
+    let end = x + rng.int(110, 300) - 1;
+    if (width - 1 - end < 110) end = width - 1;
+    segs.push({ biome, start: x, end });
+    x = end + 1;
+  }
+  return segs;
+}
+
 /** 地域ごとの地形タイプ */
 type TerrainKind = "plains" | "hills" | "rugged" | "mountain" | "mesa";
 
 export function generateWorld(seed: number, width = 320, height = 168): WorldState {
   const rng = new SeededRng(seed);
-  const baseSurfaceY = 40;
+  const large = height >= 600;
+  const D = large ? LARGE_DEPTHS : SMALL_DEPTHS;
+  const { baseSurfaceY, minSurfaceY } = D;
+  /** 小の世界の地表（y=40）を基準に書かれた高さを、この世界の地表に合わせてずらす量 */
+  const yo = baseSurfaceY - 40;
+  /** 横幅が小の世界の何倍か（地表に置く物の数に使う） */
+  const wMul = width / WORLD_SIZES.small.width;
+  /** 地下の広さが小の世界の何倍か（洞窟の数に使う） */
+  const areaMul = (width * (height - baseSurfaceY)) / (WORLD_SIZES.small.width * 128);
+  const count = (small: number, largeCount: () => number) => (large ? Math.max(1, Math.round(largeCount())) : small);
+  /** 洞窟を掘ってよい深さか（小：硬床の手前まで。大：硬床の層だけは抜かない） */
+  const caveDepthOk = (depth: number, smallMax: number) =>
+    large
+      ? depth < D.floor - 4 || (depth >= D.floor + LARGE_FLOOR_THICKNESS + 3 && depth < height - baseSurfaceY - 25)
+      : depth < smallMax;
   // バイオームの並び・数・幅（シードごと）
-  const layout = rollBiomeLayout(rng, width);
+  const layout = large ? rollLargeBiomeLayout(rng, width) : rollBiomeLayout(rng, width);
   const biomeOfCol: SurfaceBiomeId[] = new Array(width);
   for (const seg of layout) for (let x = seg.start; x <= seg.end; x++) biomeOfCol[x] = seg.biome;
   const townSeg = layout.find((g) => g.biome === "town_plains")!;
@@ -397,7 +498,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   const predictedBasinZones = waterBasins.map((wb) => ({
     min: wb.startTx - 2,
     max: wb.endTx + 2,
-    req: wb.kind === "river" ? 66 : 58,
+    req: (wb.kind === "river" ? 66 : 58) + yo,
   }));
   for (const side of [firstSide, -firstSide as 1 | -1]) {
     let kind: StarterEntranceKind = rolledKind;
@@ -420,7 +521,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
         const dist = d > 0 ? z.min - m : m - z.max;
         if (dist < 0) continue;
         // 2列で1段降りる前提で、入口の高さ（最悪 y=35）から必要な深さまで降りる距離
-        const need = 2 * (z.req - 35) + hMargin + 4;
+        const need = 2 * (z.req - 35 - yo) + hMargin + 4;
         slack = Math.min(slack, dist - need);
       }
       return slack;
@@ -486,8 +587,8 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     const wb = waterBasins[i];
     const dist = caveDir > 0 ? wb.startTx - 2 - mouthTx : mouthTx - wb.endTx - 2;
     if (dist < -4 || dist > 130) continue;
-    const req = wb.kind === "river" ? 66 : 58;
-    const need = 2 * (req - 35) + hillMargin + 4;
+    const req = (wb.kind === "river" ? 66 : 58) + yo;
+    const need = 2 * (req - 35 - yo) + hillMargin + 4;
     if (dist < need) waterBasins.splice(i, 1);
   }
 
@@ -508,8 +609,12 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   const reliefFeatures: { cx: number; h: number; w: number; mesa?: boolean }[] = [];
   const isFeatureBlocked = (cx: number, margin: number) =>
     (cx > townMinTx - margin && cx < townMaxTx + margin) || Math.abs(cx - mouthTx) < margin + 4;
+  /** 山・台地の大きさ：大の世界は約2.4倍 */
+  const rs = large ? 2.4 : 1;
+  const addRelief = (f: { cx: number; h: number; w: number; mesa?: boolean }) =>
+    reliefFeatures.push(large ? { ...f, h: Math.round(f.h * rs), w: Math.round(f.w * rs) } : f);
   for (let start = 0; start < width; ) {
-    const len = rng.int(40, 90);
+    const len = large ? rng.int(100, 240) : rng.int(40, 90);
     const roll = rng.next();
     const kind: TerrainKind =
       roll < 0.2 ? "plains" : roll < 0.45 ? "hills" : roll < 0.62 ? "rugged" : roll < 0.84 ? "mountain" : "mesa";
@@ -523,26 +628,26 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       const peaks = rng.int(1, 2);
       for (let p = 0; p < peaks; p++) {
         const cx = rng.int(start + 6, Math.max(start + 6, end - 6));
-        if (isFeatureBlocked(cx, 22)) continue;
-        reliefFeatures.push({ cx, h: -rng.int(12, 24), w: rng.int(9, 17) });
+        if (isFeatureBlocked(cx, 22 * rs)) continue;
+        addRelief({ cx, h: -rng.int(12, 24), w: rng.int(9, 17) });
       }
     } else if (kind === "mesa") {
       // 台地：上が平らな高まり（高さ6〜12、幅18〜36）
       const cx = mid + rng.int(-8, 8);
-      if (!isFeatureBlocked(cx, 26)) reliefFeatures.push({ cx, h: -rng.int(6, 12), w: rng.int(9, 18), mesa: true });
+      if (!isFeatureBlocked(cx, 26 * rs)) addRelief({ cx, h: -rng.int(6, 12), w: rng.int(9, 18), mesa: true });
     } else if (kind === "rugged") {
       const n = rng.int(2, 4);
       for (let p = 0; p < n; p++) {
         const cx = rng.int(start, end);
-        if (isFeatureBlocked(cx, 16)) continue;
-        reliefFeatures.push({ cx, h: rng.next() < 0.6 ? -rng.int(4, 10) : rng.int(2, 5), w: rng.int(4, 9) });
+        if (isFeatureBlocked(cx, 16 * rs)) continue;
+        addRelief({ cx, h: rng.next() < 0.6 ? -rng.int(4, 10) : rng.int(2, 5), w: rng.int(4, 9) });
       }
     } else if (kind === "hills") {
       const n = rng.int(1, 2);
       for (let p = 0; p < n; p++) {
         const cx = rng.int(start, end);
-        if (isFeatureBlocked(cx, 16)) continue;
-        reliefFeatures.push({ cx, h: -rng.int(3, 8), w: rng.int(8, 16) });
+        if (isFeatureBlocked(cx, 16 * rs)) continue;
+        addRelief({ cx, h: -rng.int(3, 8), w: rng.int(8, 16) });
       }
     }
     start = end + 1;
@@ -565,7 +670,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     return regionAmp[r];
   };
 
-  const maxAllowedSy = Math.max(18, Math.min(height - 35, height - 123));
+  const maxAllowedSy = large ? baseSurfaceY + 12 : Math.max(18, Math.min(height - 35, height - 123));
 
   for (let tx = 0; tx < width; tx++) {
     const b = biomeOfCol[tx];
@@ -605,7 +710,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     if (tx >= townMinTx && tx <= townMaxTx) {
       offset = 0;
     }
-    surfaceY.push(Math.max(14, Math.min(maxAllowedSy, baseSurfaceY + offset)));
+    surfaceY.push(Math.max(minSurfaceY, Math.min(maxAllowedSy, baseSurfaceY + offset)));
   }
 
   // 入口の足場の高さ：自然な高さを使うが、町との間を段差1以下で必ず歩いて繋げられる範囲に収める
@@ -616,8 +721,8 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   const gapToTown = mouthSide > 0 ? nearestLocked - townMaxTx : townMinTx - nearestLocked;
   const padSlack = Math.max(0, gapToTown - 2);
   const mouthSy = Math.max(
-    Math.max(35, baseSurfaceY - padSlack),
-    Math.min(baseSurfaceY + Math.min(padSlack, 3), Math.max(35, surfaceY[mouthTx])),
+    Math.max(35 + yo, baseSurfaceY - padSlack),
+    Math.min(baseSurfaceY + Math.min(padSlack, 3), Math.max(35 + yo, surfaceY[mouthTx])),
   );
   const lockedCols = new Uint8Array(width);
   for (let tx = townMinTx; tx <= townMaxTx; tx++) {
@@ -636,7 +741,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       const tx = mouthTx + caveDir * k;
       if (tx < 1 || tx >= width - 1) break;
       const up = Math.min(k, hillRise, hillLen - k + 1);
-      surfaceY[tx] = Math.max(14, mouthSy - up);
+      surfaceY[tx] = Math.max(minSurfaceY, mouthSy - up);
       lockedCols[tx] = 1;
     }
   }
@@ -692,10 +797,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   smoothSurface();
 
   // 2) タイルおよび背景壁（backwall）の初期生成（縦168対応・5段階の地下地層）
-  const tiles: Tile[] = Array.from({ length: width * height }, () => ({
-    rock: "air" as RockId,
-    backwall: "none" as BackwallId,
-  }));
+  const tiles = new TileStore(width * height); // 初期値は空気・背景壁なし
   const idx = (tx: number, ty: number) => ty * width + tx;
 
   for (let tx = 0; tx < width; tx++) {
@@ -704,35 +806,35 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     for (let ty = 0; ty < height; ty++) {
       const depth = ty - sy;
       if (depth < 0) {
-        tiles[idx(tx, ty)] = { rock: "air", backwall: "none" };
+        tiles.set(idx(tx, ty), { rock: "air", backwall: "none" });
       } else if (depth === 0) {
-        tiles[idx(tx, ty)] = {
+        tiles.set(idx(tx, ty), {
           rock: b === "riverbank" ? "sand" : "grass",
           backwall: "none",
-        };
+        });
       } else if (depth < 4) {
-        tiles[idx(tx, ty)] = {
+        tiles.set(idx(tx, ty), {
           rock: b === "riverbank" ? "sand" : "dirt",
           backwall: "dirt",
-        };
+        });
       } else if (depth === 4) {
         // 深さ4は石ブロックだが、地表から5マス未満のため背景壁は土壁
-        tiles[idx(tx, ty)] = { rock: "stone", backwall: "dirt" };
-      } else if (depth < 30) {
+        tiles.set(idx(tx, ty), { rock: "stone", backwall: "dirt" });
+      } else if (depth < D.sedimentary) {
         // 序盤帯：石（硬さ5）
-        tiles[idx(tx, ty)] = { rock: "stone", backwall: "stone" };
-      } else if (depth < 64) {
+        tiles.set(idx(tx, ty), { rock: "stone", backwall: "stone" });
+      } else if (depth < D.hydrothermal) {
         // 堆積岩帯（硬さ10）
-        tiles[idx(tx, ty)] = { rock: "sedimentary", backwall: "stone" };
-      } else if (depth < 100) {
+        tiles.set(idx(tx, ty), { rock: "sedimentary", backwall: "stone" });
+      } else if (depth < D.plutonic) {
         // 熱水母岩帯（硬さ15）
-        tiles[idx(tx, ty)] = { rock: "hydrothermal", backwall: "stone" };
-      } else if (depth < 120) {
+        tiles.set(idx(tx, ty), { rock: "hydrothermal", backwall: "stone" });
+      } else if (depth < D.floor) {
         // 深成岩帯（硬さ40）
-        tiles[idx(tx, ty)] = { rock: "plutonic", backwall: "stone" };
+        tiles.set(idx(tx, ty), { rock: "plutonic", backwall: "stone" });
       } else {
         // 深層硬床（硬さ72・鉱石なし）
-        tiles[idx(tx, ty)] = { rock: "hardmode_floor", backwall: "stone" };
+        tiles.set(idx(tx, ty), { rock: "hardmode_floor", backwall: "stone" });
       }
     }
   }
@@ -753,7 +855,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
 
       // 岸ライン(rimY)〜川底手前までを空洞化し、backwall="none" にする
       for (let ty = rimY; ty < bedY; ty++) {
-        const tile = tiles[idx(tx, ty)];
+        const tile = tiles.at(idx(tx, ty));
         tile.rock = "air";
         tile.oreId = undefined;
         tile.backwall = "none";
@@ -768,7 +870,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       for (let k = 0; k < basin.bedThickness; k++) {
         const ty = bedY + k;
         if (ty >= height - 2) break;
-        const tile = tiles[idx(tx, ty)];
+        const tile = tiles.at(idx(tx, ty));
         tile.rock = basin.bedRock;
         tile.oreId = undefined;
         if (tile.water !== undefined) tile.water = undefined;
@@ -780,7 +882,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       for (let k = basin.bedThickness; k < impermRows; k++) {
         const ty = bedY + k;
         if (ty >= height - 2) break;
-        const tile = tiles[idx(tx, ty)];
+        const tile = tiles.at(idx(tx, ty));
         if (tile.rock === "air") {
           tile.rock = basin.bedRock === "sand" ? "dirt" : "stone";
           if (tile.water !== undefined) tile.water = undefined;
@@ -789,22 +891,22 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     }
   }
 
-  const isUnderWaterBasinProtection = (tx: number, ty: number): boolean => {
-    for (const basin of waterBasins) {
-      if (tx >= basin.startTx - 4 && tx <= basin.endTx + 4) {
-        if (ty <= basin.waterSurfaceY + basin.maxDepth + 6) {
-          return true;
-        }
-      }
+  /** 列ごとの、水盆を守るために掘ってはいけない一番下の行（水盆がない列は -1） */
+  const basinGuardY = new Int32Array(width).fill(-1);
+  for (const basin of waterBasins) {
+    const limit = basin.waterSurfaceY + basin.maxDepth + 6;
+    for (let tx = Math.max(0, basin.startTx - 4); tx <= Math.min(width - 1, basin.endTx + 4); tx++) {
+      basinGuardY[tx] = Math.max(basinGuardY[tx], limit);
     }
-    return false;
-  };
+  }
+  const isUnderWaterBasinProtection = (tx: number, ty: number): boolean =>
+    tx >= 0 && tx < width && ty <= basinGuardY[tx];
 
   // 3) 洞窟の掘削（地表開口の空端のみ backwall="none"、地表より下は backwall を維持）
   const carveAir = (tx: number, ty: number) => {
     if (tx < 1 || tx >= width - 1 || ty < 1 || ty >= height - 2) return;
     if (isUnderWaterBasinProtection(tx, ty)) return;
-    const t = tiles[idx(tx, ty)];
+    const t = tiles.at(idx(tx, ty));
     t.rock = "air";
     t.oreId = undefined;
     if (t.water !== undefined) t.water = undefined;
@@ -1080,7 +1182,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   const carveIfAllowed = (tx: number, ty: number) => {
     if (tx < 3 || tx >= width - 3) return;
     const depth = ty - surfaceY[tx];
-    if (depth >= 116) return;
+    if (!caveDepthOk(depth, 116)) return;
     if (tx >= townMinTx - 4 && tx <= townMaxTx + 4 && depth < 30) return;
     if (tx >= corridorMin && tx <= corridorMax && depth < 6) return;
     if (isNearStarterCave(tx, ty)) return;
@@ -1097,14 +1199,23 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     pocketSizeMul: 0.6 + rng.next() * 1.4,
   };
 
+  /** 大の世界で、地下のどこか（硬床の層を除く）の深さを広さに比例して選ぶ */
+  const rollLargeDepth = (min: number): number => {
+    const upper = D.floor - 12 - min;
+    const lowerFrom = D.floor + LARGE_FLOOR_THICKNESS + 12;
+    const lower = height - baseSurfaceY - 40 - lowerFrom;
+    const r = rng.next() * (upper + lower);
+    return Math.floor(r < upper ? min + r : lowerFrom + r - upper);
+  };
+
   // 裂け目（幅3〜10、深さ14〜50、壁はでこぼこ）：0〜5本
-  const chasmCount = [0, 0, 1, 1, 2, 3, 4, 5][rng.int(0, 7)];
+  const chasmCount = count([0, 0, 1, 1, 2, 3, 4, 5][rng.int(0, 7)], () => wMul * (0.3 + rng.next() * 0.6));
   let chasmsMade = 0;
-  for (let attempt = 0; attempt < 30 && chasmsMade < chasmCount; attempt++) {
+  for (let attempt = 0; attempt < 30 * Math.max(1, Math.ceil(wMul)) && chasmsMade < chasmCount; attempt++) {
     const cx = rng.int(8, width - 9);
     if (!surfaceOpenOk(cx, 8)) continue;
     const w0 = rng.int(3, 10);
-    const depth = rng.int(14, 50);
+    const depth = large ? rng.int(20, 150) : rng.int(14, 50);
     let left = cx - Math.floor(w0 / 2);
     let right = left + w0 - 1;
     const top = Math.min(surfaceY[left], surfaceY[right]);
@@ -1131,15 +1242,28 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   // 洞窟網（ミミズ状のトンネル）：密度は まばら／ふつう／穴だらけ
   const densityRoll = rng.next();
   const caveDensity = densityRoll < 0.3 ? "sparse" : densityRoll < 0.75 ? "normal" : "dense";
-  const wormCount =
+  const smallWorms =
     caveDensity === "sparse" ? rng.int(0, 3) : caveDensity === "normal" ? rng.int(3, 7) : rng.int(7, 14);
-  const surfaceEntranceTarget = [0, 1, 1, 2, 2, 3, 4, 5, 6][rng.int(0, 8)];
+  // 大の世界は1本ずつが長く太いので、広さの割に本数は少なめ
+  const wormCount = count(
+    smallWorms,
+    () =>
+      (areaMul * (caveDensity === "sparse" ? 1 : caveDensity === "normal" ? 1.7 : 2.6)) /
+      // 太くて長い作風のシードでは本数を減らし、掘る所が残るようにする
+      Math.max(1, (caveStyle.tunnelR * caveStyle.lengthMul) / 2.2),
+  );
+  const surfaceEntranceTarget = count([0, 1, 1, 2, 2, 3, 4, 5, 6][rng.int(0, 8)], () => wMul * (0.8 + rng.next() * 0.8));
+  /** トンネルが跳ね返る深さ（浅い側・深い側）。硬床より下のトンネルは下だけで回る */
+  let wormLo = 10;
+  let wormHi = large ? D.floor - 12 : 108;
+  /** トンネルごとの太さの倍率（大の世界は人が歩ける太さを中心に、細いものから大きいものまで） */
+  let wormR = 1;
   let surfaceEntrances = 0;
   const digWorm = (sx: number, sy: number, angle: number, length: number, fromSurface: boolean, branchBudget: number) => {
     let x = sx;
     let y = sy;
     let a = angle;
-    let r = caveStyle.tunnelR * (0.8 + rng.next() * 0.5);
+    let r = caveStyle.tunnelR * wormR * (0.8 + rng.next() * 0.5);
     length = Math.round(length * caveStyle.lengthMul);
     for (let step = 0; step < length; step++) {
       const ix = Math.round(x);
@@ -1161,10 +1285,10 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       }
       // 向きのゆらぎ。浅すぎ・深すぎは跳ね返す
       a += (rng.next() - 0.5) * caveStyle.wiggle;
-      if (!(fromSurface && step < 14) && depth < 10) a += Math.sin(a) < 0.2 ? 0.25 * Math.sign(Math.cos(a) || 1) : 0;
-      if (depth < 10 && Math.sin(a) < 0.25 && !(fromSurface && step < 14)) a = Math.atan2(0.6, Math.cos(a));
-      if (depth > 108 && Math.sin(a) > -0.2) a = Math.atan2(-0.6, Math.cos(a));
-      r = Math.max(0.9, Math.min(caveStyle.tunnelR * 1.6 + 0.4, r + (rng.next() - 0.5) * 0.35));
+      if (!(fromSurface && step < 14) && depth < wormLo) a += Math.sin(a) < 0.2 ? 0.25 * Math.sign(Math.cos(a) || 1) : 0;
+      if (depth < wormLo && Math.sin(a) < 0.25 && !(fromSurface && step < 14)) a = Math.atan2(0.6, Math.cos(a));
+      if (depth > wormHi && Math.sin(a) > -0.2) a = Math.atan2(-0.6, Math.cos(a));
+      r = Math.max(0.9, Math.min(caveStyle.tunnelR * wormR * 1.6 + 0.4, r + (rng.next() - 0.5) * 0.35));
       x += Math.cos(a);
       y += Math.sin(a) * caveStyle.flatness;
       if (branchBudget > 0 && step > 10 && rng.next() < 0.025) {
@@ -1172,6 +1296,13 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
         digWorm(x, y, a + (rng.next() < 0.5 ? 1 : -1) * (0.8 + rng.next() * 0.8), Math.floor(length * 0.5), false, 0);
       }
     }
+  };
+  const setWorm = (startDepth: number) => {
+    if (!large) return;
+    wormR = Math.min(0.8 + rng.next() * rng.next() * 2.2, 4.2 / caveStyle.tunnelR);
+    const below = startDepth > D.floor;
+    wormLo = below ? D.floor + LARGE_FLOOR_THICKNESS + 10 : 10;
+    wormHi = below ? height - baseSurfaceY - 40 : D.floor - 12;
   };
   for (let i = 0; i < wormCount; i++) {
     const wantSurface = surfaceEntrances < surfaceEntranceTarget;
@@ -1182,21 +1313,25 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
         if (!surfaceOpenOk(cx, 6)) continue;
         const dir = rng.next() < 0.5 ? 1 : -1;
         const angle = Math.atan2(1, dir * (0.3 + rng.next() * 0.9));
-        digWorm(cx, surfaceY[cx] - 1, angle, rng.int(60, 180), true, rng.int(0, 2));
+        setWorm(0);
+        digWorm(cx, surfaceY[cx] - 1, angle, large ? rng.int(120, 420) : rng.int(60, 180), true, rng.int(0, 2));
         surfaceEntrances++;
         placed = true;
       }
       if (placed) continue;
     }
     const cx = rng.int(8, width - 9);
-    const cy = surfaceY[cx] + rng.int(18, 100);
-    digWorm(cx, cy, rng.next() * Math.PI * 2, rng.int(50, 160), false, rng.int(0, 3));
+    const startDepth = large ? rollLargeDepth(18) : rng.int(18, 100);
+    setWorm(startDepth);
+    const cy = surfaceY[cx] + startDepth;
+    digWorm(cx, cy, rng.next() * Math.PI * 2, large ? rng.int(80, 360) : rng.int(50, 160), false, rng.int(0, 3));
   }
   // 地表の口の数が足りなければ追加の短い口を掘る（地表から入れる洞窟の数をシードの目標どおりにする）
-  for (let attempt = 0; attempt < 30 && surfaceEntrances < surfaceEntranceTarget; attempt++) {
+  for (let attempt = 0; attempt < 30 * Math.max(1, Math.ceil(wMul)) && surfaceEntrances < surfaceEntranceTarget; attempt++) {
     const cx = rng.int(8, width - 9);
     if (!surfaceOpenOk(cx, 6)) continue;
     const dir = rng.next() < 0.5 ? 1 : -1;
+    setWorm(0);
     digWorm(cx, surfaceY[cx] - 1, Math.atan2(1, dir * (0.3 + rng.next() * 0.9)), rng.int(40, 90), true, 1);
     surfaceEntrances++;
   }
@@ -1205,8 +1340,27 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   const pockets: { cx: number; cy: number; rx: number; ry: number }[] = [];
   const undergroundSpan = Math.max(40, height - baseSurfaceY);
   const pocketScale = (caveDensity === "sparse" ? 0.6 : caveDensity === "dense" ? 1.35 : 1) * caveStyle.pocketCountMul;
-  const targetPockets = Math.max(4, Math.round(((width * undergroundSpan) / 1150) * pocketScale));
+  // 大の世界は広いぶん差が効きすぎるので、小さな洞窟の多さと大きさに上限を置く（穴だらけで掘る所がなくなるのを防ぐ）
+  const pocketSizeMul = large ? Math.min(1.5, caveStyle.pocketSizeMul) : caveStyle.pocketSizeMul;
+  const targetPockets = Math.max(
+    4,
+    Math.round(((width * undergroundSpan) / 1150) * (large ? Math.min(0.9, pocketScale) : pocketScale)),
+  );
 
+  // 近くのポケットだけを調べるための升目（大の世界は数千個になるので総当たりしない）
+  const pocketGrid = new Map<number, { cx: number; cy: number; rx: number; ry: number }[]>();
+  const PG = 40;
+  const pocketCrowded = (cx: number, cy: number): boolean => {
+    const gx = Math.floor(cx / PG);
+    const gy = Math.floor(cy / PG);
+    for (let y = gy - 1; y <= gy + 1; y++) {
+      for (let x = gx - 1; x <= gx + 1; x++) {
+        const list = pocketGrid.get(y * 4096 + x);
+        if (list?.some((p) => Math.abs(p.cx - cx) < 8 + p.rx && Math.abs(p.cy - cy) < 5 + p.ry)) return true;
+      }
+    }
+    return false;
+  };
   for (let attempt = 0; attempt < targetPockets * 6 && pockets.length < targetPockets; attempt++) {
     const cx = rng.int(12, width - 13);
     const sy = surfaceY[cx];
@@ -1228,7 +1382,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
         : layerSlot === 1
           ? Math.min(maxDepth, 80)
           : maxDepth;
-    const depth = bandLow < bandHigh ? rng.int(bandLow, bandHigh) : rng.int(minDepth, maxDepth);
+    const depth = large ? rollLargeDepth(minDepth) : bandLow < bandHigh ? rng.int(bandLow, bandHigh) : rng.int(minDepth, maxDepth);
     const cy = sy + depth;
 
     // 町の真下（浅〜中層）、序盤洞窟の周囲、水盆直下は避ける
@@ -1237,10 +1391,10 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     if (isUnderWaterBasinProtection(cx, cy - 4)) continue;
 
     // 他のポケットと近すぎないよう間隔を保つ
-    if (pockets.some((p) => Math.abs(p.cx - cx) < 8 + p.rx && Math.abs(p.cy - cy) < 5 + p.ry)) continue;
+    if (pocketCrowded(cx, cy)) continue;
 
-    const rx = Math.max(2, Math.round((depth >= 60 ? rng.int(5, 8) : rng.int(4, 7)) * caveStyle.pocketSizeMul));
-    const ry = Math.max(2, Math.round((depth >= 60 ? rng.int(2, 4) : rng.int(2, 3)) * caveStyle.pocketSizeMul));
+    const rx = Math.max(2, Math.round((depth >= 60 ? rng.int(5, 8) : rng.int(4, 7)) * pocketSizeMul));
+    const ry = Math.max(2, Math.round((depth >= 60 ? rng.int(2, 4) : rng.int(2, 3)) * pocketSizeMul));
     const lobeDx = rng.int(-3, 3);
     const lobeDy = rng.int(-1, 1);
 
@@ -1251,7 +1405,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       for (let dy = -ry - 2; dy <= ry + 2; dy++) {
         const ty = cy + dy;
         // 地表付近・深層硬床(depth >= 116)・町直下・序盤洞窟周辺・水盆直下は削らない
-        if (ty < colSy + 12 || ty >= Math.min(height - 4, colSy + 116)) continue;
+        if (ty < colSy + 12 || ty >= height - 4 || !caveDepthOk(ty - colSy, 116)) continue;
         if (tx >= townMinTx - 2 && tx <= townMaxTx + 2 && ty - colSy < 28) continue;
         if (isNearStarterCave(tx, ty)) continue;
         if (isUnderWaterBasinProtection(tx, ty)) continue;
@@ -1265,17 +1419,24 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
         }
       }
     }
-    pockets.push({ cx, cy, rx, ry });
+    const pocket = { cx, cy, rx, ry };
+    pockets.push(pocket);
+    const gk = Math.floor(cy / PG) * 4096 + Math.floor(cx / PG);
+    const cell = pocketGrid.get(gk);
+    if (cell) cell.push(pocket);
+    else pocketGrid.set(gk, [pocket]);
   }
 
   // 3c) 大空洞（0〜3個。横20〜60・縦10〜26のでこぼこな大部屋）
-  const cavernTarget = [0, 0, 1, 1, 1, 2, 3][rng.int(0, 6)];
+  const cavernTarget = count([0, 0, 1, 1, 1, 2, 3][rng.int(0, 6)], () => areaMul * (0.25 + rng.next() * 0.25));
   let caverns = 0;
-  for (let attempt = 0; attempt < 40 && caverns < cavernTarget; attempt++) {
-    const cx = rng.int(30, width - 31);
-    const rx = rng.int(10, 30);
-    const ry = rng.int(5, 13);
-    const cy = surfaceY[cx] + rng.int(30 + ry, 100 - ry);
+  for (let attempt = 0; attempt < 40 * Math.max(1, Math.ceil(areaMul / 8)) && caverns < cavernTarget; attempt++) {
+    const cx = large ? rng.int(80, width - 81) : rng.int(30, width - 31);
+    const rx = large ? rng.int(16, 76) : rng.int(10, 30);
+    const ry = large ? Math.min(rng.int(8, 30), Math.round(rx * 0.7)) : rng.int(5, 13);
+    const cy = surfaceY[cx] + (large ? rollLargeDepth(30 + ry) : rng.int(30 + ry, 100 - ry));
+    // 大の世界の大空洞の3つに1つは、底に水がたまった地底湖
+    const lakeY = large && rng.next() < 0.34 ? cy + Math.round(ry * 0.2) : Infinity;
     if (cx + rx >= townMinTx - 4 && cx - rx <= townMaxTx + 4 && cy - ry - surfaceY[cx] < 34) continue;
     const phaseA = rng.next() * 6.28;
     const phaseB = rng.next() * 6.28;
@@ -1284,32 +1445,37 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       if (tx < 4 || tx >= width - 4) continue;
       // 天井と床を波打たせる（床は平らめ、天井はつらら状に）
       const edge = Math.sqrt(Math.max(0, 1 - (dx * dx) / (rx * rx)));
-      const top = Math.round(cy - ry * edge * (0.75 + 0.25 * Math.sin(dx * 0.45 + phaseA)) - (rng.next() < 0.2 ? 1 : 0));
+      // 大の世界は大きいので、ゆるい波に短いつらら（まばら）を混ぜる
+      const ceilShape = large
+        ? 0.82 + 0.12 * Math.sin(dx * 0.11 + phaseA) + 0.06 * Math.sin(dx * 0.37 + phaseB) - (rng.next() < 0.12 ? rng.next() * 0.35 : 0)
+        : 0.75 + 0.25 * Math.sin(dx * 0.45 + phaseA);
+      const top = Math.round(cy - ry * edge * ceilShape - (rng.next() < 0.2 ? 1 : 0));
       const bot = Math.round(cy + ry * edge * (0.55 + 0.15 * Math.sin(dx * 0.3 + phaseB)));
       for (let ty = top; ty <= bot; ty++) {
-        if (ty - surfaceY[tx] < 14 || ty - surfaceY[tx] >= 114) continue;
+        if (ty - surfaceY[tx] < 14 || !caveDepthOk(ty - surfaceY[tx], 114)) continue;
         if (isNearStarterCave(tx, ty) || isUnderWaterBasinProtection(tx, ty)) continue;
         carveAir(tx, ty);
+        if (ty >= lakeY) tiles.at(idx(tx, ty)).water = 1;
       }
     }
     caverns++;
   }
 
   // 3d) 縦穴（0〜4本。地下で上下につながる細い縦の穴、深さ20〜60）
-  const shaftTarget = [0, 0, 1, 2, 3, 4][rng.int(0, 5)];
+  const shaftTarget = count([0, 0, 1, 2, 3, 4][rng.int(0, 5)], () => areaMul * (0.2 + rng.next() * 0.4));
   let shafts = 0;
-  for (let attempt = 0; attempt < 40 && shafts < shaftTarget; attempt++) {
+  for (let attempt = 0; attempt < 40 * Math.max(1, Math.ceil(areaMul / 8)) && shafts < shaftTarget; attempt++) {
     let x = rng.int(10, width - 11);
-    const y0 = surfaceY[x] + rng.int(12, 50);
-    const len = rng.int(20, 60);
-    const w = rng.int(1, 3);
+    const y0 = surfaceY[x] + (large ? rollLargeDepth(12) : rng.int(12, 50));
+    const len = large ? rng.int(30, 160) : rng.int(20, 60);
+    const w = large ? rng.int(2, 5) : rng.int(1, 3);
     if (x >= townMinTx - 6 && x <= townMaxTx + 6) continue;
     for (let d = 0; d < len; d++) {
       const ty = y0 + d;
       if (rng.next() < 0.18) x += rng.int(-1, 1);
       for (let k = 0; k < w; k++) {
         const tx = x + k;
-        if (tx < 4 || tx >= width - 4 || ty - surfaceY[tx] < 12 || ty - surfaceY[tx] >= 114) continue;
+        if (tx < 4 || tx >= width - 4 || ty >= height - 4 || ty - surfaceY[tx] < 12 || !caveDepthOk(ty - surfaceY[tx], 114)) continue;
         if (isNearStarterCave(tx, ty) || isUnderWaterBasinProtection(tx, ty)) continue;
         carveAir(tx, ty);
       }
@@ -1332,7 +1498,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
       const nIdx = idx(nx, ny);
       if (placedSet.has(nIdx)) continue;
-      if (tiles[nIdx].oreId !== undefined) return true;
+      if (tiles.at(nIdx).oreId !== undefined) return true;
     }
     return false;
   };
@@ -1356,12 +1522,12 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       if (extraPredicate && !extraPredicate(x, y)) return false;
       const tIdx = idx(x, y);
       if (placedSet.has(tIdx)) return false;
-      const tile = tiles[tIdx];
+      const tile = tiles.at(tIdx);
       if (tile.oreId !== undefined) return false;
       if (allowSand) {
         if (tile.rock !== "sand") return false;
       } else {
-        if (!isStoneRock(tile.rock)) return false;
+        if (!isStoneRock(tile.rock) && !(large && tile.rock === "hardmode_floor")) return false;
       }
       if (hasExternalOreNeighbor(x, y, placedSet)) return false;
       return true;
@@ -1399,7 +1565,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     if (placed.length < 3) return 0;
 
     for (const cell of placed) {
-      tiles[idx(cell.x, cell.y)].oreId = oreId;
+      tiles.at(idx(cell.x, cell.y)).oreId = oreId;
     }
     return placed.length;
   };
@@ -1409,7 +1575,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       const nx = x + dx;
       const ny = y + dy;
       if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
-      if (tiles[idx(nx, ny)].rock === "air") return true;
+      if (tiles.at(idx(nx, ny)).rock === "air") return true;
     }
     return false;
   };
@@ -1449,9 +1615,9 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       for (let ty = fy - 3; ty <= fy + 1; ty++) {
         const d = ty - sy;
         if (d < minDepth || d > maxDepth || ty >= height - 2) continue;
-        const tile = tiles[idx(tx, ty)];
+        const tile = tiles.at(idx(tx, ty));
         if (!isStoneRock(tile.rock) || tile.oreId) continue;
-        if (ty === fy && tiles[idx(tx, ty - 1)].rock === "air") {
+        if (ty === fy && tiles.at(idx(tx, ty - 1)).rock === "air") {
           floorExposed.push({ x: tx, y: ty });
         } else if (ty <= fy && isAdjacentToAir(tx, ty)) {
           lowWallExposed.push({ x: tx, y: ty });
@@ -1466,7 +1632,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
         for (let ty = fy - 3; ty <= fy - 1; ty++) {
           const d = ty - surfaceY[nx];
           if (d < minDepth || d > maxDepth) continue;
-          const tile = tiles[idx(nx, ty)];
+          const tile = tiles.at(idx(nx, ty));
           if (!isStoneRock(tile.rock) || tile.oreId) continue;
           lowWallExposed.push({ x: nx, y: ty });
         }
@@ -1526,8 +1692,9 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   });
 
   // 4b) 川底（river）の川砂に砂錫（cassiterite）を確実に1〜2塊配置＋川岸にも自然配置
-  const riverBasin = waterBasins.find((b) => b.kind === "river");
-  if (riverBasin) {
+  // 小の世界は最初の川だけ、大の世界はすべての川
+  const rivers = waterBasins.filter((b) => b.kind === "river");
+  for (const riverBasin of large ? rivers : rivers.slice(0, 1)) {
     const targetBedVeins = rng.int(1, 2);
     const bedCols: number[] = [];
     for (let tx = riverBasin.startTx + 2; tx <= riverBasin.endTx - 2; tx++) {
@@ -1542,7 +1709,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
       for (let d = 1; d <= 12; d++) {
         const ty = sy + d;
         if (ty >= height - 2) break;
-        if (tiles[idx(cx, ty)].rock === "sand") {
+        if (tiles.at(idx(cx, ty)).rock === "sand") {
           sandTopY = ty;
           break;
         }
@@ -1563,7 +1730,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     for (let d = 1; d <= 12; d++) {
       const ty = sy + d;
       if (ty >= height - 2) break;
-      if (tiles[idx(cx, ty)].rock === "sand") {
+      if (tiles.at(idx(cx, ty)).rock === "sand") {
         sandTopY = ty;
         break;
       }
@@ -1575,11 +1742,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
 
   // 4c) 地下全体（stone/sedimentary/hydrothermal/plutonic、深さ5〜119）をジッターグリッドで走査
   // 各セル最大1塊（3〜6マス連結）で石系タイル対鉱石率 5.5%〜7.0% を安定達成
-  const depthBands: readonly {
-    minDepth: number;
-    maxDepth: number;
-    pool: readonly string[];
-  }[] = [
+  const smallBands: readonly OreBand[] = [
     // 浅層（深さ5〜15）：銅・錫・石炭のみ厳守
     { minDepth: 5, maxDepth: 15, pool: SHALLOW_ORE_POOL },
     // 石帯下部（深さ16〜24）
@@ -1605,6 +1768,18 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     // 深成岩下部（深さ110〜119、hardmode_floor手前まで）
     { minDepth: 110, maxDepth: 119, pool: PLUTONIC_LOWER_ORE_POOL },
   ];
+  // 大の世界：帯を9〜10段ごとに刻み、鉱石の密度を小の世界とそろえる
+  const largeBands = (): OreBand[] =>
+    LARGE_ORE_ZONES.flatMap((z) => {
+      const n = Math.max(1, Math.round((z.maxDepth - z.minDepth + 1) / 9.5));
+      const step = (z.maxDepth - z.minDepth + 1) / n;
+      return Array.from({ length: n }, (_, k) => ({
+        minDepth: z.minDepth + Math.round(k * step),
+        maxDepth: z.minDepth + Math.round((k + 1) * step) - 1,
+        pool: z.pool,
+      }));
+    });
+  const depthBands = large ? largeBands() : smallBands;
 
   const isNotStarterCaveCeiling = (x: number, y: number): boolean => {
     for (const c of starterColsAt[x]) {
@@ -1668,7 +1843,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   const surfaceForbidden = new Uint8Array(width);
   for (let tx = 0; tx < width; tx++) {
     const sy = surfaceY[tx];
-    if (tiles[idx(tx, sy)].rock === "air") {
+    if (tiles.at(idx(tx, sy)).rock === "air") {
       if (tx - 1 >= 0) surfaceForbidden[tx - 1] = 1;
       surfaceForbidden[tx] = 1;
       if (tx + 1 < width) surfaceForbidden[tx + 1] = 1;
@@ -1681,8 +1856,10 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
   }
 
   const columnHasWater = (tx: number): boolean => {
-    for (let ty = 0; ty < height; ty++) {
-      if (tiles[idx(tx, ty)].water !== undefined) return true;
+    // 大の世界は地底湖があるので、地表の近くの水だけを見る
+    const bottom = large ? Math.min(height, surfaceY[tx] + 12) : height;
+    for (let ty = 0; ty < bottom; ty++) {
+      if (tiles.at(idx(tx, ty)).water !== undefined) return true;
     }
     return false;
   };
@@ -1692,8 +1869,8 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     if (surfaceForbidden[tx] === 1) return false;
     const sy = surfaceY[tx];
     if (sy <= 1 || sy >= height - 1) return false;
-    const ground = tiles[idx(tx, sy)];
-    const above = tiles[idx(tx, sy - 1)];
+    const ground = tiles.at(idx(tx, sy));
+    const above = tiles.at(idx(tx, sy - 1));
     if (ground.rock === "air" || above.rock !== "air") return false;
     if (ground.water !== undefined || above.water !== undefined) return false;
     if (columnHasWater(tx)) return false;
@@ -1760,6 +1937,7 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     }
   }
 
+  tiles.trackEdits();
   return {
     seed,
     width,

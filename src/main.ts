@@ -21,7 +21,8 @@ import { stepPlayerPhysics } from "./systems/playerPhysics";
 import { TUNE_DEFS, applySavedTuning, resetTuning, setTuning, tuningJson, type TuneKey } from "./systems/physicsTuning";
 import { hasSavedWorld, loadWorld, saveWorld } from "./systems/storage";
 import { stepWaterSimulation } from "./systems/waterSim";
-import { generateWorld } from "./world/generator";
+import { WORLD_SIZES, generateWorld, type WorldSizeId } from "./world/generator";
+import { TileStore } from "./world/tileStore";
 import {
   CU_SN_STEP,
   FIRST_ALLOY_SN_PCT,
@@ -40,6 +41,7 @@ import {
   type Particle,
   type WorldAction,
   type WorldState,
+  type Tile,
 } from "./world/types";
 
 const app = document.getElementById("app")!;
@@ -111,7 +113,7 @@ function normalizeWorldState(state: WorldState): WorldState {
     for (let tx = 0; tx < state.width; tx++) {
       let foundY = state.baseSurfaceY ?? 30;
       for (let ty = 0; ty < state.height; ty++) {
-        const tile = state.tiles[ty * state.width + tx];
+        const tile = state.tiles.at(ty * state.width + tx);
         if (tile && tile.rock !== "air") {
           foundY = ty;
           break;
@@ -122,20 +124,23 @@ function normalizeWorldState(state: WorldState): WorldState {
     state.surfaceY = reconstructed;
   }
 
-  // 旧セーブデータ向け：背景壁（backwall）の補完
-  for (let ty = 0; ty < state.height; ty++) {
-    for (let tx = 0; tx < state.width; tx++) {
-      const tile = state.tiles[ty * state.width + tx];
-      if (!tile || tile.backwall !== undefined) continue;
-      const sy = state.surfaceY[tx] ?? state.baseSurfaceY;
-      if (ty <= sy) {
-        tile.backwall = "none";
-      } else if (ty - sy < 5) {
-        tile.backwall = "dirt";
-      } else {
-        tile.backwall = "stone";
+  // 前の版のセーブ（1マス1オブジェクトの配列）：背景壁を補ってから、詰めた形に移す
+  if (Array.isArray(state.tiles)) {
+    for (let ty = 0; ty < state.height; ty++) {
+      for (let tx = 0; tx < state.width; tx++) {
+        const tile = state.tiles.at(ty * state.width + tx);
+        if (!tile || tile.backwall !== undefined) continue;
+        const sy = state.surfaceY[tx] ?? state.baseSurfaceY;
+        if (ty <= sy) {
+          tile.backwall = "none";
+        } else if (ty - sy < 5) {
+          tile.backwall = "dirt";
+        } else {
+          tile.backwall = "stone";
+        }
       }
     }
+    state.tiles = TileStore.from(state.tiles as unknown as Tile[]);
   }
 
   // 旧セーブデータ向け：木の個体差パラメータ＆伐採HP補完
@@ -160,6 +165,7 @@ function injectStyles(): void {
     html, body, #app { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0d1017; color: #eef2f8; font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; }
     canvas { display: block; image-rendering: pixelated; }
     img.px-icon { image-rendering: pixelated; display: block; }
+    .world-loading { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(13,16,23,0.82); color: #eef2f8; font-size: 18px; font-weight: 700; }
     .title-bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; }
     .title-screen { position: relative; z-index: 2; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
     .title-top { position: fixed; top: 12px; right: 12px; z-index: 5; display: inline-flex; gap: 4px; background: rgba(15,19,28,0.78); border: 2px solid #2b3344; border-radius: 8px; padding: 3px; }
@@ -296,7 +302,8 @@ function showTitleScreen(): void {
         <p style="font-size:13px; color:#eef4fc; text-shadow:0 2px 6px rgba(0,0,0,0.9); margin-top:8px;">掘って、焼いて、道具を鍛える2D鉱山クラフト · v0.1</p>
       </div>
       <div style="display:flex; flex-direction:column; gap:10px;">
-        <button class="btn primary" id="btnNew">はじめから</button>
+        <button class="btn primary" id="btnNew">はじめから（大の世界）</button>
+        <button class="btn" id="btnNewSmall">はじめから（小の世界）</button>
         <button class="btn" id="btnContinue" ${canContinue ? "" : "disabled style='opacity:0.45'"}>つづきから</button>
       </div>
     </div>
@@ -312,20 +319,39 @@ function showTitleScreen(): void {
     });
   });
 
-  document.getElementById("btnNew")!.addEventListener("click", () => {
-    stopBg();
-    const world = generateWorld(Date.now() & 0xfffffff);
-    saveWorld(world);
-    startGame(world);
-  });
-
-  document.getElementById("btnContinue")!.addEventListener("click", () => {
-    const loaded = loadWorld();
-    if (loaded) {
+  // 大の世界は作るのに数秒かかるので、先に「作っています」を画面に出してから始める
+  const withLoading = (label: string, work: () => void) => {
+    const el = document.createElement("div");
+    el.className = "world-loading";
+    el.textContent = label;
+    app.appendChild(el);
+    requestAnimationFrame(() => setTimeout(() => {
+      work();
+      el.remove();
+    }, 30));
+  };
+  const startNew = (sizeId: WorldSizeId) =>
+    withLoading("世界を作っています…", () => {
       stopBg();
-      startGame(normalizeWorldState(loaded));
-    }
-  });
+      const { width, height } = WORLD_SIZES[sizeId];
+      const world = generateWorld(Date.now() & 0xfffffff, width, height);
+      saveWorld(world);
+      startGame(world);
+    });
+  document.getElementById("btnNew")!.addEventListener("click", () => startNew("large"));
+  document.getElementById("btnNewSmall")!.addEventListener("click", () => startNew("small"));
+
+  document.getElementById("btnContinue")!.addEventListener("click", () =>
+    withLoading("世界を読み込んでいます…", () => {
+      const loaded = loadWorld();
+      if (loaded) {
+        stopBg();
+        startGame(normalizeWorldState(loaded));
+      } else {
+        window.alert("このセーブは読み込めませんでした（世界の作り方が変わったか、データが壊れています）");
+      }
+    }),
+  );
 }
 
 function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): void {
@@ -1231,7 +1257,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   function findSurfaceGroundY(tx: number): number {
     const cx = Math.max(1, Math.min(state.width - 2, tx));
     for (let ty = 0; ty < state.height; ty++) {
-      if (state.tiles[ty * state.width + cx].rock !== "air") return ty;
+      if (state.tiles.at(ty * state.width + cx).rock !== "air") return ty;
     }
     return state.surfaceY[cx] ?? state.baseSurfaceY;
   }
@@ -1249,7 +1275,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     for (let ty = minTy; ty <= maxTy; ty++) {
       for (let tx = minTx; tx <= maxTx; tx++) {
         if (tx < 0 || tx >= state.width || ty < 0 || ty >= state.height) return true;
-        if (state.tiles[ty * state.width + tx].rock !== "air") return true;
+        if (state.tiles.at(ty * state.width + tx).rock !== "air") return true;
       }
     }
     return false;
@@ -1304,7 +1330,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     for (let ty = minTy; ty <= maxTy; ty++) {
       const rowOff = ty * state.width;
       for (let tx = minTx; tx <= maxTx; tx++) {
-        if (state.tiles[rowOff + tx].rock !== "air") return false;
+        if (state.tiles.at(rowOff + tx).rock !== "air") return false;
       }
     }
     return true;
@@ -1314,13 +1340,13 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     const centerTx = Math.round((state.furnaceTx + state.anvilTx) / 2);
     let best: { tx: number; floorTy: number; score: number } | null = null;
 
-    // 1) 既存の自然な空洞（3×4以上の空気＋床あり）を優先探索
-    for (let tx = 4; tx < state.width - 4; tx++) {
+    // 1) 既存の自然な空洞（3×4以上の空気＋床あり）を優先探索（町から600マス以内）
+    for (let tx = Math.max(4, centerTx - 600); tx < Math.min(state.width - 4, centerTx + 600); tx++) {
       const sy = state.surfaceY[tx] ?? state.baseSurfaceY;
       const yStart = Math.max(4, sy + minDepth);
       const yEnd = Math.min(state.height - 3, sy + maxDepth);
       for (let floorTy = yStart; floorTy <= yEnd; floorTy++) {
-        if (state.tiles[floorTy * state.width + tx].rock === "air") continue;
+        if (state.tiles.at(floorTy * state.width + tx).rock === "air") continue;
         if (!isAreaAir(tx - 1, tx + 1, floorTy - 4, floorTy - 1)) continue;
         const depth = floorTy - sy;
         const score = Math.abs(tx - centerTx) + Math.abs(depth - fallbackDepth) * 2;
@@ -1343,13 +1369,13 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     if (!isAreaAir(tx - 1, tx + 1, floorTy - 4, floorTy - 1)) {
       for (let ty = floorTy - 4; ty <= floorTy - 1; ty++) {
         for (let cx = tx - 1; cx <= tx + 1; cx++) {
-          const tile = state.tiles[ty * state.width + cx];
+          const tile = state.tiles.at(ty * state.width + cx);
           tile.rock = "air";
           tile.oreId = undefined;
           tile.water = undefined;
         }
       }
-      if (state.tiles[floorTy * state.width + tx].rock === "air") {
+      if (state.tiles.at(floorTy * state.width + tx).rock === "air") {
         debugOpts.flyMode = true;
         syncDebugPanelUI();
       }
@@ -1370,7 +1396,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
         // 水没していない足場を優先
         const dryCols = cols.filter((tx) => {
           const gy = findSurfaceGroundY(tx);
-          return gy > 1 && (state.tiles[(gy - 1) * state.width + tx].water ?? 0) < 0.25;
+          return gy > 1 && (state.tiles.at((gy - 1) * state.width + tx).water ?? 0) < 0.25;
         });
         if (dryCols.length > 0) {
           pickTx = dryCols[Math.floor(dryCols.length * 0.5)];
@@ -1388,7 +1414,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
             const sy = state.surfaceY[tx] ?? state.baseSurfaceY;
             const maxCheckY = Math.min(state.height - 2, sy + 8);
             for (let ty = Math.max(1, sy - 4); ty <= maxCheckY; ty++) {
-              const t = state.tiles[ty * state.width + tx];
+              const t = state.tiles.at(ty * state.width + tx);
               if (t.rock === "air" && (t.water ?? 0) >= 0.25) {
                 res.push(tx);
                 break;
@@ -1429,7 +1455,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
         } else {
           for (let tx = state.anvilTx + 1; tx < Math.min(state.width - 5, state.anvilTx + 28); tx++) {
             const sy = state.surfaceY[tx] ?? state.baseSurfaceY;
-            if (state.tiles[sy * state.width + tx].rock === "air") {
+            if (state.tiles.at(sy * state.width + tx).rock === "air") {
               mouthTx = Math.max(2, tx - 1);
               break;
             }
@@ -1446,7 +1472,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
         }
         const dryCols = cols.filter((tx) => {
           const gy = findSurfaceGroundY(tx);
-          return gy > 1 && (state.tiles[(gy - 1) * state.width + tx].water ?? 0) < 0.25;
+          return gy > 1 && (state.tiles.at((gy - 1) * state.width + tx).water ?? 0) < 0.25;
         });
         const pool = dryCols.length > 0 ? dryCols : cols;
         const pickTx = pool.length > 0 ? pool[Math.floor(pool.length * 0.5)] : Math.floor(state.width * 0.72);
@@ -1475,7 +1501,9 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       }
 
       case "mid": {
-        if (state.height >= 160) {
+        if (state.height >= 600) {
+          warpToUndergroundBand(200, 280, 240, "中層");
+        } else if (state.height >= 160) {
           warpToUndergroundBand(32, 60, 46, "中層");
         } else {
           const deepWorld = state.height >= 120;
@@ -1485,7 +1513,9 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       }
 
       case "deep": {
-        if (state.height >= 160) {
+        if (state.height >= 600) {
+          warpToUndergroundBand(460, 740, 600, "深層");
+        } else if (state.height >= 160) {
           warpToUndergroundBand(68, 108, 86, "深層");
         } else {
           const deepWorld = state.height >= 120;
@@ -1560,8 +1590,17 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     let stoneCount = 0;
     let oreCount = 0;
     let coalCount = 0;
-    for (let i = 0; i < tiles.length; i++) {
-      const t = tiles[i];
+    // 大の世界は全マスを数えると重いので、主人公のまわりだけを数える
+    const big = state.width > 1000;
+    const px0 = Math.floor(state.player.x / BLOCK_PX);
+    const py0 = Math.floor(state.player.y / BLOCK_PX);
+    const cx0 = big ? Math.max(0, px0 - 160) : 0;
+    const cx1 = big ? Math.min(state.width, px0 + 160) : state.width;
+    const cy0 = big ? Math.max(0, py0 - 84) : 0;
+    const cy1 = big ? Math.min(state.height, py0 + 84) : state.height;
+    for (let ty = cy0; ty < cy1; ty++) for (let tx = cx0; tx < cx1; tx++) {
+      const i = ty * state.width + tx;
+      const t = tiles.at(i);
       if (
         t.rock === "stone" ||
         t.rock === "sedimentary" ||
@@ -1587,7 +1626,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
 
     let cursorInfo = "—";
     if (hoverTx >= 0 && hoverTx < state.width && hoverTy >= 0 && hoverTy < state.height) {
-      const ct = tiles[hoverTy * state.width + hoverTx];
+      const ct = tiles.at(hoverTy * state.width + hoverTx);
       const rockJa = ROCK_BY_ID[ct.rock]?.nameJa ?? ct.rock;
       const oreJa = ct.oreId ? (ORE_BY_ID[ct.oreId]?.nameJa ?? ct.oreId) : "なし";
       const waterVal = ct.water !== undefined && ct.water >= 0.005 ? ct.water.toFixed(2) : "0";
@@ -1725,7 +1764,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     document.getElementById("btnDbgRegen")!.addEventListener("click", (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       const newSeed = ((Date.now() ^ Math.floor(Math.random() * 0xfffffff)) >>> 0) & 0xfffffff;
-      const newWorld = generateWorld(newSeed);
+      const newWorld = generateWorld(newSeed, state.width, state.height);
       saveWorld(newWorld);
       cleanup();
       startGame(newWorld, { ...debugOpts });
@@ -1928,8 +1967,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   });
   document.getElementById("btnSave")!.addEventListener("click", (e) => {
     (e.currentTarget as HTMLButtonElement).blur();
-    saveWorld(state);
-    showToast("ワールドを保存しました");
+    showToast(saveWorld(state) ? "ワールドを保存しました" : "保存できませんでした（ブラウザの保存容量が足りない可能性があります）");
   });
   document.getElementById("btnTitle")!.addEventListener("click", () => {
     saveWorld(state);
@@ -2083,7 +2121,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     }
 
     // 2) ブロック採掘
-    const tile = state.tiles[hoverTy * state.width + hoverTx];
+    const tile = state.tiles.at(hoverTy * state.width + hoverTx);
     if (tile.rock === "air") {
       activeMining = null;
       return;
@@ -2137,7 +2175,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     if (activeMining.elapsed >= activeMining.duration) {
       const doneTx = activeMining.tx;
       const doneTy = activeMining.ty;
-      const preTile = state.tiles[doneTy * state.width + doneTx];
+      const preTile = state.tiles.at(doneTy * state.width + doneTx);
       const preRock = preTile.rock;
       const preOreId = preTile.oreId;
       activeMining = null;
@@ -2294,7 +2332,12 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
         // 連続水シミュレーション（WATER_STEP_INTERVAL ごと）
         waterAcc += PHYSICS.FIXED_DT;
         while (waterAcc >= PHYSICS.WATER_STEP_INTERVAL) {
-          stepWaterSimulation(state, waterParity++);
+          // 主人公のまわり（画面より広い範囲）の水だけを動かす。小の世界は全体が入る
+          const wx = Math.floor(p.x / BLOCK_PX);
+          const wy = Math.floor(p.y / BLOCK_PX);
+          stepWaterSimulation(state, waterParity++, state.width > 1000
+            ? { x0: wx - 160, x1: wx + 160, y0: wy - 100, y1: wy + 100 }
+            : undefined);
           waterAcc -= PHYSICS.WATER_STEP_INTERVAL;
         }
 

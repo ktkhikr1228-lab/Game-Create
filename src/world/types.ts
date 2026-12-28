@@ -1,6 +1,7 @@
 import type { Axes, MetalId } from "../data/metals";
 import type { RockId } from "../data/rocks";
 import type { SurfaceBiomeId, TreeId } from "../data/trees";
+import type { TileStore } from "./tileStore";
 
 /** 1ブロック = 18px、主人公 = 横2×縦3ブロック（docs/design.md §8 確定） */
 export const BLOCK_PX = 18;
@@ -134,7 +135,7 @@ export interface WorldState {
   /** 列ごとの初期地表Y座標（背景壁・深度ライティング判定の基準） */
   surfaceY: number[];
   biomes: SurfaceBiomeId[];
-  tiles: Tile[]; // index = ty * width + tx
+  tiles: TileStore; // index = ty * width + tx（読み書きは tiles.at(index)）
   trees: TreeInstance[];
   furnaceTx: number;
   anvilTx: number;

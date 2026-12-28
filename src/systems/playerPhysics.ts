@@ -25,12 +25,12 @@ const SURFACE_EXIT_VEL = -345;
 
 function isSolid(state: WorldState, tx: number, ty: number): boolean {
   if (tx < 0 || tx >= state.width || ty < 0 || ty >= state.height) return true;
-  return state.tiles[ty * state.width + tx].rock !== "air";
+  return state.tiles.at(ty * state.width + tx).rock !== "air";
 }
 
 function getWaterAt(state: WorldState, tx: number, ty: number): number {
   if (tx < 0 || tx >= state.width || ty < 0 || ty >= state.height) return 0;
-  return state.tiles[ty * state.width + tx].water ?? 0;
+  return state.tiles.at(ty * state.width + tx).water ?? 0;
 }
 
 function samplePlayerInWater(state: WorldState): boolean {

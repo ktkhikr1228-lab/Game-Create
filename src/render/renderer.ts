@@ -571,7 +571,7 @@ function getOreSprite(ore: OreDefinition): HTMLCanvasElement {
 
 function getBackwallAt(state: WorldState, tx: number, ty: number): BackwallId {
   if (tx < 0 || tx >= state.width || ty < 0 || ty >= state.height) return "none";
-  const tile = state.tiles[ty * state.width + tx];
+  const tile = state.tiles.at(ty * state.width + tx);
   if (tile.backwall !== undefined) return tile.backwall;
   const surfY = state.surfaceY?.[tx] ?? state.baseSurfaceY;
   if (ty > surfY) {
@@ -666,7 +666,7 @@ function computeViewportLight(
     const ly = ty - minTy;
     const rowOff = ty * w;
     for (let tx = minTx; tx <= maxTx; tx++) {
-      const tile = tiles[rowOff + tx];
+      const tile = tiles.at(rowOff + tx);
       if (tile.rock === "air") {
         const hasNoWall = getBackwallAt(state, tx, ty) === "none";
         if (hasNoWall) {
@@ -684,7 +684,7 @@ function computeViewportLight(
       const nx = pTx + dx;
       const ny = pTy + dy;
       if (nx < minTx || nx > maxTx || ny < minTy || ny > maxTy) continue;
-      if (tiles[ny * w + nx].rock === "air") {
+      if (tiles.at(ny * w + nx).rock === "air") {
         seedCell(nx - minTx, ny - minTy, 0.88);
       }
     }
@@ -713,11 +713,11 @@ function computeViewportLight(
       const ly = (cur - lx) / lw;
       const tx = minTx + lx;
       const ty = minTy + ly;
-      const srcIsAir = tiles[ty * w + tx].rock === "air";
+      const srcIsAir = tiles.at(ty * w + tx).rock === "air";
       const srcSkyBright = srcIsAir && lv >= 0.99;
 
       const relax = (ni: number, ntx: number, nty: number): void => {
-        const dstIsAir = tiles[nty * w + ntx].rock === "air";
+        const dstIsAir = tiles.at(nty * w + ntx).rock === "air";
         // 空光(1.0)に直接面した露出ブロックは昼光そのまま、
         // 空気→露出壁の1歩目はAIR_DECAY、固体内部からの伝播はSOLID_DECAYで急減衰
         const decay = srcSkyBright && !dstIsAir ? 0 : srcIsAir ? AIR_DECAY : SOLID_DECAY;
@@ -748,7 +748,7 @@ function computeViewportLight(
     const ly = ty - minTy;
     const rowOff = ty * w;
     for (let tx = minTx; tx <= maxTx; tx++) {
-      const tile = tiles[rowOff + tx];
+      const tile = tiles.at(rowOff + tx);
       if (!tile.oreId || !GLOWING_ORE_IDS.has(tile.oreId)) continue;
 
       const lx = tx - minTx;
@@ -759,10 +759,10 @@ function computeViewportLight(
 
       // 到達済みの光が届いているか、既到達の空洞に隣接している場合のみ弱く発光
       let exposedToLitAir = false;
-      if (lx > 0 && tiles[rowOff + tx - 1].rock === "air" && lightBuf[idx - 1] > 0.06) exposedToLitAir = true;
-      else if (lx + 1 < lw && tiles[rowOff + tx + 1].rock === "air" && lightBuf[idx + 1] > 0.06) exposedToLitAir = true;
-      else if (ly > 0 && tiles[rowOff - w + tx].rock === "air" && lightBuf[idx - lw] > 0.06) exposedToLitAir = true;
-      else if (ly + 1 < lh && tiles[rowOff + w + tx].rock === "air" && lightBuf[idx + lw] > 0.06) exposedToLitAir = true;
+      if (lx > 0 && tiles.at(rowOff + tx - 1).rock === "air" && lightBuf[idx - 1] > 0.06) exposedToLitAir = true;
+      else if (lx + 1 < lw && tiles.at(rowOff + tx + 1).rock === "air" && lightBuf[idx + 1] > 0.06) exposedToLitAir = true;
+      else if (ly > 0 && tiles.at(rowOff - w + tx).rock === "air" && lightBuf[idx - lw] > 0.06) exposedToLitAir = true;
+      else if (ly + 1 < lh && tiles.at(rowOff + w + tx).rock === "air" && lightBuf[idx + lw] > 0.06) exposedToLitAir = true;
 
       if ((nearPlayer && lightBuf[idx] > 0.03) || exposedToLitAir) {
         if (0.52 > lightBuf[idx]) {
@@ -1193,12 +1193,12 @@ function drawContinuousLiquid(
   sec: number,
 ): void {
   const w = state.width;
-  const tile = state.tiles[ty * w + tx];
+  const tile = state.tiles.at(ty * w + tx);
   const amt = tile.water ?? 0;
   if (amt < 0.025) return;
 
   // 上のマスにも水（> 0.05）がある（落下中 or 水中）なら隙間なく満タン表示
-  const aboveAmt = ty > 0 ? (state.tiles[(ty - 1) * w + tx].water ?? 0) : 0;
+  const aboveAmt = ty > 0 ? (state.tiles.at((ty - 1) * w + tx).water ?? 0) : 0;
   const aboveSame = aboveAmt > 0.05;
   const fillH = aboveSame ? BLOCK_PX : Math.max(2, Math.round(BLOCK_PX * Math.min(1, amt)));
   const wave = !aboveSame && amt > 0.25 ? Math.round(Math.sin(sec * 4.2 + tx * 0.75) * 0.8) : 0;
@@ -1272,14 +1272,14 @@ export function renderWorld(
   const isSolid = (tx: number, ty: number): boolean => {
     if (ty < 0) return false;
     if (tx < 0 || tx >= w || ty >= h) return true;
-    return tiles[ty * w + tx].rock !== "air";
+    return tiles.at(ty * w + tx).rock !== "air";
   };
 
   // かまどの地表Y位置を先に求める（光源＆描画で共用）
   const findStationGroundY = (tx: number): number => {
     if (tx < 0 || tx >= w) return state.baseSurfaceY;
     let sy = 0;
-    while (sy < h && tiles[sy * w + tx].rock === "air") sy++;
+    while (sy < h && tiles.at(sy * w + tx).rock === "air") sy++;
     return sy;
   };
   const furnaceGroundY = findStationGroundY(state.furnaceTx);
@@ -1327,7 +1327,7 @@ export function renderWorld(
       const bw = getBackwallAt(state, tx, ty);
       if (bw === "none") continue;
 
-      const tile = tiles[rowOff + tx];
+      const tile = tiles.at(rowOff + tx);
       // 固体タイルでも、周囲4近傍に空気がなければ完全に隠れるのでスキップ
       if (
         tile.rock !== "air" &&
@@ -1398,7 +1398,7 @@ export function renderWorld(
       const lv = lfData ? lfData[lightRowOff + tx] : 1.0;
       if (lv <= 0.03) continue; // 完全暗闇は後段で #05070c 一括ランレングス塗りつぶし
 
-      const tile = tiles[rowOff + tx];
+      const tile = tiles.at(rowOff + tx);
       if (tile.rock === "air") continue;
 
       const sx = tx * BLOCK_PX - camXi;
@@ -1469,25 +1469,25 @@ export function renderWorld(
 
       // 4-c) 異種グループ（土系 vs 石系）の自然な地層ブレンド縁
       if (up && ty > 0) {
-        const nr = tiles[(ty - 1) * w + tx].rock;
+        const nr = tiles.at((ty - 1) * w + tx).rock;
         if (nr !== "air" && ROCK_VISUAL[nr].group !== vis.group) {
           drawStrataBlendEdge(ctx, sx, sy, "top", ROCK_VISUAL[nr].mid, hash);
         }
       }
       if (dn && ty + 1 < h) {
-        const nr = tiles[(ty + 1) * w + tx].rock;
+        const nr = tiles.at((ty + 1) * w + tx).rock;
         if (nr !== "air" && ROCK_VISUAL[nr].group !== vis.group) {
           drawStrataBlendEdge(ctx, sx, sy, "bottom", ROCK_VISUAL[nr].mid, hash + 19);
         }
       }
       if (lt && tx > 0) {
-        const nr = tiles[rowOff + tx - 1].rock;
+        const nr = tiles.at(rowOff + tx - 1).rock;
         if (nr !== "air" && ROCK_VISUAL[nr].group !== vis.group) {
           drawStrataBlendEdge(ctx, sx, sy, "left", ROCK_VISUAL[nr].mid, hash + 37);
         }
       }
       if (rt && tx + 1 < w) {
-        const nr = tiles[rowOff + tx + 1].rock;
+        const nr = tiles.at(rowOff + tx + 1).rock;
         if (nr !== "air" && ROCK_VISUAL[nr].group !== vis.group) {
           drawStrataBlendEdge(ctx, sx, sy, "right", ROCK_VISUAL[nr].mid, hash + 53);
         }
@@ -1578,7 +1578,7 @@ export function renderWorld(
     const lightRowOff = lfData ? (ty - lfMinTy) * lfW - lfMinTx : 0;
     for (let tx = startTx; tx <= endTx; tx++) {
       if (lfData && lfData[lightRowOff + tx] <= 0.03) continue; // 完全暗闇スキップ
-      const tile = tiles[rowOff + tx];
+      const tile = tiles.at(rowOff + tx);
       if (tile.rock !== "air" || tile.water === undefined || tile.water < 0.025) continue;
       const sx = tx * BLOCK_PX - camXi;
       drawContinuousLiquid(ctx, state, tx, ty, sx, sy, sec);
@@ -1629,7 +1629,7 @@ export function renderWorld(
     activeMining.ty >= startTy &&
     activeMining.ty <= endTy
   ) {
-    const mTile = tiles[activeMining.ty * w + activeMining.tx];
+    const mTile = tiles.at(activeMining.ty * w + activeMining.tx);
     if (mTile.rock !== "air") {
       const sx = activeMining.tx * BLOCK_PX - camXi;
       const sy = activeMining.ty * BLOCK_PX - camYi;

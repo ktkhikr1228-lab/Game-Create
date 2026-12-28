@@ -1,11 +1,12 @@
 // ワールド生成の検証：多数のシードで「スポーンから歩いて序盤洞窟の奥まで行けるか」「序盤4鉱石に手が届くか」
 // 「入口の位置・形・地形が本当にシードごとに違うか」を調べる。
-// 使い方: npm run check:worldgen [-- 件数]
-import { generateWorld } from "../src/world/generator";
+// 使い方: npm run check:worldgen [-- 件数 [large]]（large を付けると大の世界。1件3〜5秒）
+import { WORLD_SIZES, generateWorld } from "../src/world/generator";
 import { BLOCK_PX } from "../src/world/types";
 import { reachableStands } from "./worldgen-reach";
 
 const N = Number(process.argv[2] ?? 200);
+const SIZE = process.argv[3] === "large" ? WORLD_SIZES.large : WORLD_SIZES.small;
 const REACH = 5.2;
 const STARTER = ["native_copper", "coal", "malachite", "cassiterite"];
 
@@ -27,19 +28,21 @@ const rows: Row[] = [];
 let fails = 0;
 for (let i = 0; i < N; i++) {
   const seed = (i * 2654435761 + 12345) >>> 0 & 0xfffffff;
-  const w = generateWorld(seed);
+  const w = generateWorld(seed, SIZE.width, SIZE.height);
   const W = w.width;
   const H = w.height;
   const seen = reachableStands(w);
   const spawnX = Math.round(w.player.x / BLOCK_PX);
   const standList: [number, number][] = [];
-  for (let k = 0; k < seen.length; k++) if (seen[k]) standList.push([k % W, Math.floor(k / W)]);
+  // 調べるのは序盤洞窟の入口から170列以内だけ
+  const m0 = w.starterCaveMouthTx!;
+  for (let k = 0; k < seen.length; k++) if (seen[k] && Math.abs((k % W) - m0) < 170) standList.push([k % W, Math.floor(k / W)]);
 
   // 序盤4鉱石に手が届くか（立ち位置の中心からリーチ5.2以内）
   const missing: string[] = [];
   for (const ore of STARTER) {
     const tilesOf: [number, number][] = [];
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (w.tiles[y * W + x].oreId === ore && y - w.surfaceY[x] <= 20) tilesOf.push([x, y]);
+    for (let y = 0; y < H; y++) for (let x = Math.max(0, m0 - 180); x < Math.min(W, m0 + 180); x++) if (w.tiles.at(y * W + x).oreId === ore && y - w.surfaceY[x] <= 20) tilesOf.push([x, y]);
     const near = tilesOf.some(([ox, oy]) =>
       standList.some(([sx, sfy]) => Math.hypot(ox + 0.5 - (sx + 1), oy + 0.5 - (sfy - 1.5)) <= REACH && Math.abs(sx - w.starterCaveMouthTx!) < 160),
     );

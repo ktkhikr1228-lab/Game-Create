@@ -1,11 +1,13 @@
 // ワールドの全体図を PPM 画像で書き出す（1マス＝1ピクセル、上にバイオームの帯）
-// 使い方: npm run overview:worldgen -- <出力フォルダ> <seed> [seed ...]
+// 使い方: npm run overview:worldgen -- <出力フォルダ> [large] <seed> [seed ...]
 import { writeFileSync, mkdirSync } from "node:fs";
-import { generateWorld } from "../src/world/generator";
+import { WORLD_SIZES, generateWorld } from "../src/world/generator";
 import { BLOCK_PX } from "../src/world/types";
 
 const outDir = process.argv[2] ?? "dist-tools/overview";
-const seeds = process.argv.slice(3).map(Number);
+const rest = process.argv.slice(3);
+const SIZE = rest[0] === "large" ? WORLD_SIZES.large : WORLD_SIZES.small;
+const seeds = (rest[0] === "large" ? rest.slice(1) : rest).map(Number);
 mkdirSync(outDir, { recursive: true });
 
 const ROCK: Record<string, [number, number, number]> = {
@@ -18,7 +20,7 @@ const BIOME: Record<string, [number, number, number]> = {
 };
 const STRIP = 6;
 for (const seed of seeds) {
-  const w = generateWorld(seed);
+  const w = generateWorld(seed, SIZE.width, SIZE.height);
   const W = w.width;
   const H = w.height + STRIP;
   const px = Buffer.alloc(W * H * 3);
@@ -29,7 +31,7 @@ for (const seed of seeds) {
   for (let x = 0; x < W; x++) for (let y = 0; y < STRIP; y++) put(x, y, BIOME[w.biomes[x]] ?? [0, 0, 0]);
   for (let y = 0; y < w.height; y++) {
     for (let x = 0; x < W; x++) {
-      const t = w.tiles[y * W + x];
+      const t = w.tiles.at(y * W + x);
       let c: [number, number, number];
       if (t.water) c = [40, 90, 200];
       else if (t.oreId) c = [230, 120, 40];

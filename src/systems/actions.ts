@@ -43,7 +43,7 @@ export function applyAction(state: WorldState, action: WorldAction): ActionResul
       if (tx < 0 || tx >= state.width || ty < 0 || ty >= state.height) {
         return { ok: false, message: "範囲外です" };
       }
-      const tile = state.tiles[ty * state.width + tx];
+      const tile = state.tiles.at(ty * state.width + tx);
       if (tile.rock === "air") return { ok: false, message: "掘るブロックがありません" };
 
       const rockDef = ROCK_BY_ID[tile.rock];
@@ -78,7 +78,7 @@ export function applyAction(state: WorldState, action: WorldAction): ActionResul
       }
       const count = state.inventory.blocks[rock] ?? 0;
       if (count <= 0) return { ok: false, message: "ブロックが足りません" };
-      const tile = state.tiles[ty * state.width + tx];
+      const tile = state.tiles.at(ty * state.width + tx);
       if (tile.rock !== "air") return { ok: false, message: "すでにブロックがあります" };
       tile.rock = rock;
       tile.water = undefined;

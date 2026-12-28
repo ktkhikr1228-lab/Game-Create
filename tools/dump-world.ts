@@ -12,7 +12,7 @@ const seen = reachableStands(w);
 for (let y = 20; y < 80; y++) {
   let line = String(y).padStart(3) + " ";
   for (let x = x0; x <= x1; x++) {
-    const t = w.tiles[y * w.width + x];
+    const t = w.tiles.at(y * w.width + x);
     if (t.rock === "air" && y + 1 < w.height && seen[(y + 1) * w.width + x]) { line += "@"; continue; }
     line += t.oreId ? (ch[t.oreId] ?? "o") : t.water ? "~" : t.rock === "air" ? (t.backwall === "none" ? " " : ".") : t.rock === "grass" ? "\"" : t.rock === "dirt" ? ":" : t.rock === "sand" ? "s" : "#";
   }
