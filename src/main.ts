@@ -20,7 +20,7 @@ import { calcMiningSwings, meetsRequirements } from "./systems/mining";
 import { stepPlayerPhysics } from "./systems/playerPhysics";
 import { TUNE_DEFS, applySavedTuning, resetTuning, setTuning, tuningJson, type TuneKey } from "./systems/physicsTuning";
 import { hasSavedWorld, loadWorld, saveWorld } from "./systems/storage";
-import { alignToShaft, planDig, type DigDir, type DigPlan } from "./systems/digAssist";
+import { planDig, slideToward, type DigLine, type DigPlan } from "./systems/digAssist";
 import { stepWaterSimulation } from "./systems/waterSim";
 import { WORLD_SIZES, generateWorld, type WorldSizeId } from "./world/generator";
 import { TileStore } from "./world/tileStore";
@@ -452,8 +452,8 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   let aimY = 0;
   /** 掘り進みで次に掘るマス（1マス掘りのとき・ツルハシ以外のときは null） */
   let digPlan: DigPlan | null = null;
-  /** 押しっぱなしの間、同じ縦穴を掘り続けるための列 */
-  let digLock: { tx: number; dir: DigDir } | null = null;
+  /** 押しっぱなしの間、同じ角度の線を掘り続けるためのもの */
+  let digLock: DigLine | null = null;
   let digHintShown = false;
 
   let leftMouseDown = false;
@@ -767,14 +767,8 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       digPlan = null;
       return;
     }
-    // 体が縦穴から離れたら、掘り続ける列を選び直す
-    if (digLock && Math.abs(digLock.tx + 1 - pCx) > 1.6) digLock = null;
-    digPlan = planDig(state, aimX, aimY, digLock?.tx);
-    if (digLock && digLock.dir !== digPlan.dir) {
-      digLock = null;
-      digPlan = planDig(state, aimX, aimY);
-    }
-    if (leftMouseDown && !digLock && digPlan.shaftTx !== undefined) digLock = { tx: digPlan.shaftTx, dir: digPlan.dir };
+    digPlan = planDig(state, aimX, aimY, hoverInReach, leftMouseDown ? digLock : null);
+    digLock = leftMouseDown ? digPlan.line : null;
   }
 
   /** 掘り進みで掘るか（普段はこちら。E を押している間だけ、狙った1マスを掘る） */
@@ -2063,7 +2057,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
         lastHardWarnKey = "";
         if (!digHintShown && isDigForward()) {
           digHintShown = true;
-          showToast("押しっぱなしで、指した向きへ掘り進む（[E]を押している間は1マスだけ掘る）", 3600);
+          showToast("押しっぱなしで、指した角度へ掘り進む（[E]を押している間は1マスだけ掘る）", 3600);
         }
       } else if (e.button === 2) {
         const rock = findFirstStockedBlock();
@@ -2086,6 +2080,15 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     }
   });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  /** 硬すぎて掘れないことを、同じマスにつき一度だけ知らせる */
+  function warnTooHard(tx: number, ty: number): void {
+    const warnKey = `${tx},${ty}`;
+    if (lastHardWarnKey === warnKey) return;
+    lastHardWarnKey = warnKey;
+    const rockDef = ROCK_BY_ID[state.tiles.at(ty * state.width + tx).rock];
+    showToast(`${rockDef.nameJa}は硬すぎる（必要硬さ ${rockDef.requires.hardness ?? 0} / 現在 ${state.player.pickaxe.axes.hardness}）`);
+  }
 
   /** 左クリック長押し中の連続採掘・伐採処理（離す・別タイル移動で即ヒビ消滅） */
   function stepHoldMining(dt: number): void {
@@ -2167,9 +2170,9 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     let mineTx = hoverTx;
     let mineTy = hoverTy;
     if (digPlan) {
-      if (digPlan.dir === "down" && digPlan.shaftTx !== undefined && !debugOpts.flyMode) {
+      if (digPlan.slideX !== undefined && !debugOpts.flyMode) {
         const walking = ["KeyA", "KeyD", "ArrowLeft", "ArrowRight"].some((k) => keys.has(k));
-        if (!walking) p.x = alignToShaft(state, digPlan.shaftTx, dt);
+        if (!walking) p.x = slideToward(state, digPlan.slideX, dt);
       }
       const cells = digPlan.cells;
       if (cells.length === 0) {
@@ -2182,6 +2185,9 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       // 掘りかけのマスを優先し、硬すぎるマスは飛ばす（全部硬ければ最初のマスで知らせる）
       const m = activeMining;
       const next = (m && cells.find(([x, y]) => x === m.tx && y === m.ty)) || cells.find(canMine) || cells[0];
+      // 指しているマスだけが硬すぎるときは、まわりを掘り進めながら一度だけ知らせる
+      const aimed = cells.find(([x, y]) => x === hoverTx && y === hoverTy);
+      if (hoverInReach && aimed && !canMine(aimed) && canMine(next)) warnTooHard(hoverTx, hoverTy);
       [mineTx, mineTy] = next;
     }
     const tile = state.tiles.at(mineTy * state.width + mineTx);
@@ -2193,12 +2199,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     const rockDef = ROCK_BY_ID[tile.rock];
     if (!debugOpts.fastMine && !meetsRequirements(p.pickaxe.axes, rockDef.requires)) {
       activeMining = null;
-      const warnKey = `${mineTx},${mineTy}`;
-      if (lastHardWarnKey !== warnKey) {
-        lastHardWarnKey = warnKey;
-        const reqH = rockDef.requires.hardness ?? 0;
-        showToast(`${rockDef.nameJa}は硬すぎる（必要硬さ ${reqH} / 現在 ${p.pickaxe.axes.hardness}）`);
-      }
+      warnTooHard(mineTx, mineTy);
       return;
     }
 
