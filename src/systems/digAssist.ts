@@ -3,8 +3,8 @@ import { BLOCK_PX, PLAYER_H_BLOCKS, PLAYER_W_BLOCKS, type WorldState } from "../
 
 /**
  * 掘り進み：マウスの角度どおりに、体（横2×縦3）が通れる穴を掘る。
- * - 指しているマスが見えていて（空気に接していて）手が届くなら、まずそのマスを掘る
- * - それ以外は、体をその角度へまっすぐ動かしたときに通るマスを、近い順に掘る
+ * - 指しているマスに手が届くなら、まず体からそのマスまでの直線上を掘る（見えているマスなら、そのマスだけ）
+ * - そのあと、体をその角度へ動かすのに必要なマスだけを、近い順に掘る。体の位置はマス目に揃えて、余計に広げない
  * 掘る速さは1マスずつ掘るときと同じ。
  */
 export type DigKind = "down" | "up" | "side" | "slope";
@@ -15,7 +15,7 @@ export interface DigLine {
   /** 向き（長さ1） */
   ux: number;
   uy: number;
-  /** 線の始点での体の左上（ブロック単位） */
+  /** 線の始点での体の左上（マス目に揃えてある） */
   ox: number;
   oy: number;
   /** 上下に掘るときの列（左端） */
@@ -34,8 +34,12 @@ const W = PHYSICS.PLAYER_W / BLOCK_PX;
 const H = PHYSICS.PLAYER_H / BLOCK_PX;
 /** 体の何ブロック先まで掘るか */
 const LOOKAHEAD = 2;
-/** ほぼ真横・ほぼ真上/真下とみなす角度（sin 10°） */
-const STRAIGHT = 0.174;
+/** 斜めのとき、線の何ブロック先まで掘るか */
+const SLOPE_AHEAD = 1.6;
+/** マス目と体の幅の差の半分 */
+const PAD = (PLAYER_W_BLOCKS - PHYSICS.PLAYER_W / BLOCK_PX) / 2;
+/** ほぼ真横・ほぼ真上/真下とみなす角度（sin）。近くは10°、遠くは狙いが1マス以上ずれないように狭める（最小3°） */
+const straightLimit = (d: number) => Math.max(0.052, Math.min(0.174, 1 / d));
 /** これより体に近い所を指しているときは角度が荒れるので、体の幅・高さの中ならまっすぐとみなす（ブロック） */
 const NEAR = 2.2;
 /** 線を引き直す角度の差（cos 4°） */
@@ -55,9 +59,9 @@ function lineFrom(state: WorldState, aimX: number, aimY: number): DigLine {
   const inRows = d < NEAR && aimY >= foot - PLAYER_H_BLOCKS && aimY < foot;
   const inCols = d < NEAR && aimX >= shaftTx && aimX < shaftTx + PLAYER_W_BLOCKS;
   let kind: DigKind = "slope";
-  if (!inRows && (inCols || Math.abs(dx) / d < STRAIGHT)) kind = dy > 0 ? "down" : "up";
-  else if (inRows || Math.abs(dy) / d < STRAIGHT) kind = "side";
-  return { kind, ux: dx / d, uy: dy / d, ox, oy, shaftTx };
+  if (!inRows && (inCols || Math.abs(dx) / d < straightLimit(d))) kind = dy > 0 ? "down" : "up";
+  else if (inRows || Math.abs(dy) / d < straightLimit(d)) kind = "side";
+  return { kind, ux: dx / d, uy: dy / d, ox: shaftTx, oy: foot - PLAYER_H_BLOCKS, shaftTx };
 }
 
 /** 前の線をそのまま使えるか（向きがほぼ同じで、体が線から離れていない） */
@@ -83,9 +87,6 @@ export function planDig(state: WorldState, aimX: number, aimY: number, inReach: 
   const foot = Math.floor((p.y + PHYSICS.PLAYER_H + 1) / BLOCK_PX);
   const solid = (tx: number, ty: number) =>
     tx >= 0 && tx < state.width && ty >= 0 && ty < state.height && state.tiles.at(ty * state.width + tx).rock !== "air";
-  const open = (tx: number, ty: number) =>
-    tx >= 0 && tx < state.width && ty >= 0 && ty < state.height && !solid(tx, ty);
-
   const seen = new Set<number>();
   const cells: [number, number][] = [];
   const want = (tx: number, ty: number) => {
@@ -95,49 +96,52 @@ export function planDig(state: WorldState, aimX: number, aimY: number, inReach: 
     cells.push([tx, ty]);
   };
 
-  // 1) 指しているマス：見えていて手が届くなら最初に掘る
+  // 1) 指しているマスまでの直線
   const ax = Math.floor(aimX);
   const ay = Math.floor(aimY);
-  if (inReach && (open(ax - 1, ay) || open(ax + 1, ay) || open(ax, ay - 1) || open(ax, ay + 1))) want(ax, ay);
+  if (inReach && solid(ax, ay)) {
+    const touching = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([i, j]) => !solid(ax + i, ay + j));
+    if (!touching) {
+      const cx = px + W / 2;
+      const cy = py + H / 2;
+      const n = Math.ceil(Math.hypot(aimX - cx, aimY - cy) * 8);
+      for (let i = 0; i < n; i++) want(Math.floor(cx + ((aimX - cx) * i) / n), Math.floor(cy + ((aimY - cy) * i) / n));
+    }
+    want(ax, ay);
+  }
 
-  // 2) 指しているマスが岩の奥にあるときは、そこに届くまで先を掘る
-  const buried = inReach && solid(ax, ay);
+  // 2) 体が通るためのマス
   let slideX: number | undefined;
-
   if (line.kind === "down" || line.kind === "up") {
-    const n = buried ? Math.max(LOOKAHEAD, line.kind === "down" ? ay - foot + 1 : foot - PLAYER_H_BLOCKS - ay) : LOOKAHEAD;
-    for (let k = 0; k < n; k++) {
+    for (let k = 0; k < LOOKAHEAD; k++) {
       const ty = line.kind === "down" ? foot + k : foot - PLAYER_H_BLOCKS - 1 - k;
       for (let i = 0; i < PLAYER_W_BLOCKS; i++) want(line.shaftTx + i, ty);
     }
-    if (line.kind === "down") slideX = (line.shaftTx + (PLAYER_W_BLOCKS - W) / 2) * BLOCK_PX;
+    if (line.kind === "down") slideX = (line.shaftTx + PAD) * BLOCK_PX;
   } else if (line.kind === "side") {
     const f = line.ux >= 0 ? 1 : -1;
     const front = f > 0 ? Math.floor(px + W - 0.001) + 1 : Math.floor(px) - 1;
-    const n = buried ? Math.max(LOOKAHEAD, (ax - front) * f + 1) : LOOKAHEAD;
-    for (let k = 0; k < n; k++) for (let ty = foot - PLAYER_H_BLOCKS; ty < foot; ty++) want(front + f * k, ty);
+    for (let k = 0; k < LOOKAHEAD; k++) for (let ty = foot - PLAYER_H_BLOCKS; ty < foot; ty++) want(front + f * k, ty);
   } else {
-    // 体を線に沿って少しずつ動かし、重なるマスを順に集める
-    const t0 = Math.max(0, (px - line.ox) * line.ux + (py - line.oy) * line.uy);
-    const ahead = buried ? Math.max(LOOKAHEAD, Math.hypot(aimX - px - W / 2, aimY - py - H / 2)) : LOOKAHEAD;
-    const at = (t: number) => {
-      const x = line.ox + line.ux * t;
-      const y = line.oy + line.uy * t;
-      const l = Math.floor(x);
-      const r = Math.floor(x + W - 0.001);
-      const top = Math.floor(y);
-      const bottom = Math.floor(y + H - 0.001);
-      for (let i = 0; i <= bottom - top; i++) {
-        // 下りは床から上へ掘る（上から掘ると、歩きながらのとき床を掘り残して前へ進んでしまう）
-        const ty = line.uy > 0 ? bottom - i : top + i;
-        for (let j = 0; j <= r - l; j++) want(line.ux > 0 ? l + j : r - j, ty);
-      }
+    // 体（2×3マス）を1マスずつ、線に一番近い位置へ動かしていく。下りは「横→下」、上りは「上→横」の順
+    const t0 = Math.max(0, (px - PAD - line.ox) * line.ux + (foot - PLAYER_H_BLOCKS - line.oy) * line.uy);
+    const box = (bx: number, by: number) => {
+      for (let j = 0; j < PLAYER_H_BLOCKS; j++) for (let i = 0; i < PLAYER_W_BLOCKS; i++) want(bx + i, by + j);
     };
-    for (let t = Math.max(0, t0 - 1); t <= t0 + ahead; t += 0.2) at(t);
-    // 急な下りは、歩かなくても次の段へ落ちられるように体を寄せる
-    if (line.uy > 0.7) slideX = (line.ox + (line.ux * (py + 1 - line.oy)) / line.uy) * BLOCK_PX;
+    let bx = NaN;
+    let by = NaN;
+    for (let t = Math.max(0, t0 - 1.2); t <= t0 + SLOPE_AHEAD; t += 0.1) {
+      const nx = Math.round(line.ox + line.ux * t);
+      const ny = Math.round(line.oy + line.uy * t);
+      if (nx === bx && ny === by) continue;
+      if (!Number.isNaN(bx) && nx !== bx && ny !== by) box(line.uy > 0 ? nx : bx, line.uy > 0 ? by : ny);
+      bx = nx;
+      by = ny;
+      box(bx, by);
+      // 急な下りは、歩かなくても次の段へ落ちられるように体を寄せる
+      if (slideX === undefined && line.uy > 0.7 && by > foot - PLAYER_H_BLOCKS) slideX = (bx + PAD) * BLOCK_PX;
+    }
   }
-  if (buried) want(ax, ay);
   return { line, cells, slideX };
 }
 

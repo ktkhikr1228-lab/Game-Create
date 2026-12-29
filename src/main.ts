@@ -455,6 +455,10 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   /** 押しっぱなしの間、同じ角度の線を掘り続けるためのもの */
   let digLock: DigLine | null = null;
   let digHintShown = false;
+  /** 掘り始めてからマウスを動かしたか（動かしたら、掘りかけのマスより新しい狙いを優先する） */
+  let aimMoved = false;
+  let aimMovedFromX = 0;
+  let aimMovedFromY = 0;
 
   let leftMouseDown = false;
   let chopCooldown = 0;
@@ -2021,6 +2025,12 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   canvas.addEventListener("mousemove", (e) => {
     pointerClientX = e.clientX;
     pointerClientY = e.clientY;
+    // 手ぶれで切り替わらないよう、半マスほど動いたら「動かした」とみなす
+    if (Math.hypot(e.clientX - aimMovedFromX, e.clientY - aimMovedFromY) > BLOCK_PX / 2) {
+      aimMoved = true;
+      aimMovedFromX = e.clientX;
+      aimMovedFromY = e.clientY;
+    }
     pointerInside = true;
   });
 
@@ -2183,7 +2193,9 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
         debugOpts.fastMine ||
         meetsRequirements(p.pickaxe.axes, ROCK_BY_ID[state.tiles.at(y * state.width + x).rock].requires);
       // 掘りかけのマスを優先し、硬すぎるマスは飛ばす（全部硬ければ最初のマスで知らせる）
-      const m = activeMining;
+      // マウスを動かしたときは、掘りかけより新しい狙いを優先する
+      const m = aimMoved ? null : activeMining;
+      aimMoved = false;
       const next = (m && cells.find(([x, y]) => x === m.tx && y === m.ty)) || cells.find(canMine) || cells[0];
       // 指しているマスだけが硬すぎるときは、まわりを掘り進めながら一度だけ知らせる
       const aimed = cells.find(([x, y]) => x === hoverTx && y === hoverTy);
