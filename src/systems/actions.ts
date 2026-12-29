@@ -81,6 +81,7 @@ export function applyAction(state: WorldState, action: WorldAction): ActionResul
       const tile = state.tiles.at(ty * state.width + tx);
       if (tile.rock !== "air") return { ok: false, message: "すでにブロックがあります" };
       tile.rock = rock;
+      tile.placed = true;
       tile.water = undefined;
       state.inventory.blocks[rock] = count - 1;
       return { ok: true, message: `${ROCK_BY_ID[rock].nameJa} を置いた` };

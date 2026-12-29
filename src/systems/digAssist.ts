@@ -1,5 +1,6 @@
 import { PHYSICS } from "../data/physics";
 import { BLOCK_PX, PLAYER_H_BLOCKS, PLAYER_W_BLOCKS, type WorldState } from "../world/types";
+import { moveBodyX, slopeAt } from "./slopes";
 
 /**
  * 掘り進み：マウスの角度どおりに、体（横2×縦3）が通れる穴を掘る。
@@ -61,13 +62,17 @@ function lineFrom(state: WorldState, aimX: number, aimY: number): DigLine {
   let kind: DigKind = "slope";
   if (!inRows && (inCols || Math.abs(dx) / d < straightLimit(d))) kind = dy > 0 ? "down" : "up";
   else if (inRows || Math.abs(dy) / d < straightLimit(d)) kind = "side";
-  return { kind, ux: dx / d, uy: dy / d, ox: shaftTx, oy: foot - PLAYER_H_BLOCKS, shaftTx };
+  // 坂の途中で低い側を向いているときは、坂の下の床に合わせる（でないと1段高い所を掘ってしまう）
+  const f = dx >= 0 ? 1 : -1;
+  const l = Math.floor(ox);
+  const downhill = kind !== "down" && kind !== "up" && [0, 1, 2].some((i) => l + i < ox + W && slopeAt(state, l + i, foot) === -f);
+  return { kind, ux: dx / d, uy: dy / d, ox: shaftTx, oy: foot + (downhill ? 1 : 0) - PLAYER_H_BLOCKS, shaftTx };
 }
 
 /** 前の線をそのまま使えるか（向きがほぼ同じで、体が線から離れていない） */
 function sameLine(a: DigLine, b: DigLine): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === "side") return a.ux * b.ux > 0;
+  if (a.kind === "side") return a.ux * b.ux > 0 && Math.abs(a.oy - b.oy) <= 1;
   if (a.kind !== "slope") return Math.abs(a.shaftTx - b.ox) <= 1.6;
   if (a.ux * b.ux + a.uy * b.uy < SAME_ANGLE) return false;
   return Math.abs((b.ox - a.ox) * a.uy - (b.oy - a.oy) * a.ux) <= MAX_OFF_LINE;
@@ -121,10 +126,13 @@ export function planDig(state: WorldState, aimX: number, aimY: number, inReach: 
   } else if (line.kind === "side") {
     const f = line.ux >= 0 ? 1 : -1;
     const front = f > 0 ? Math.floor(px + W - 0.001) + 1 : Math.floor(px) - 1;
-    for (let k = 0; k < LOOKAHEAD; k++) for (let ty = foot - PLAYER_H_BLOCKS; ty < foot; ty++) want(front + f * k, ty);
+    // 下のマスから掘る（下を残すと、そこが坂になって乗り上げ、頭がつかえる）
+    for (let k = -PLAYER_W_BLOCKS; k < LOOKAHEAD; k++) {
+      for (let j = PLAYER_H_BLOCKS - 1; j >= 0; j--) want(front + f * k, line.oy + j);
+    }
   } else {
     // 体（2×3マス）を1マスずつ、線に一番近い位置へ動かしていく。下りは「横→下」、上りは「上→横」の順
-    const t0 = Math.max(0, (px - PAD - line.ox) * line.ux + (foot - PLAYER_H_BLOCKS - line.oy) * line.uy);
+    const t0 = Math.max(0, (px - PAD - line.ox) * line.ux + (py + H - PLAYER_H_BLOCKS - line.oy) * line.uy);
     const box = (bx: number, by: number) => {
       for (let j = 0; j < PLAYER_H_BLOCKS; j++) for (let i = 0; i < PLAYER_W_BLOCKS; i++) want(bx + i, by + j);
     };
@@ -132,7 +140,8 @@ export function planDig(state: WorldState, aimX: number, aimY: number, inReach: 
     let by = NaN;
     for (let t = Math.max(0, t0 - 1.2); t <= t0 + SLOPE_AHEAD; t += 0.1) {
       const nx = Math.round(line.ox + line.ux * t);
-      const ny = Math.round(line.oy + line.uy * t);
+      // 浅い上りは、頭の上の段を必要になるまで掘らない
+      const ny = line.oy + (line.uy < 0 && line.uy > -0.5 ? Math.trunc(line.uy * t) : Math.round(line.uy * t));
       if (nx === bx && ny === by) continue;
       if (!Number.isNaN(bx) && nx !== bx && ny !== by) box(line.uy > 0 ? nx : bx, line.uy > 0 ? by : ny);
       bx = nx;
@@ -152,14 +161,7 @@ export function planDig(state: WorldState, aimX: number, aimY: number, inReach: 
 export function slideToward(state: WorldState, goal: number, dt: number): number {
   const p = state.player;
   if (Math.abs(goal - p.x) < 0.5) return p.x;
-  const nx = p.x + Math.sign(goal - p.x) * Math.min(Math.abs(goal - p.x), 90 * dt);
-  const l = Math.floor(nx / BLOCK_PX);
-  const r = Math.floor((nx + PHYSICS.PLAYER_W - 0.01) / BLOCK_PX);
-  const t = Math.floor(p.y / BLOCK_PX);
-  const b = Math.floor((p.y + PHYSICS.PLAYER_H - 0.01) / BLOCK_PX);
-  for (let ty = t; ty <= b; ty++) for (let tx = l; tx <= r; tx++) {
-    if (tx < 0 || tx >= state.width || ty < 0 || ty >= state.height) return p.x;
-    if (state.tiles.at(ty * state.width + tx).rock !== "air") return p.x;
-  }
-  return nx;
+  const from = p.x;
+  moveBodyX(state, Math.sign(goal - p.x) * Math.min(Math.abs(goal - p.x), 90 * dt));
+  return Math.abs(p.x - from) < 3 ? p.x : from;
 }

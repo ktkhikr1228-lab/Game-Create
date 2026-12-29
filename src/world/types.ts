@@ -17,6 +17,8 @@ export interface Tile {
   backwall?: BackwallId;
   /** 連続水量（0..1、水がないタイルは undefined） */
   water?: number;
+  /** プレイヤーが置いたブロック（坂にしない） */
+  placed?: boolean;
 }
 
 export interface TreeInstance {

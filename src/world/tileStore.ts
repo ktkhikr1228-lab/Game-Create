@@ -15,6 +15,8 @@ const BACK_IDX = new Map<string, number>(BACKWALLS.map((b, i) => [b, i]));
 const ORES: readonly (string | undefined)[] = [undefined, ...ORE_CATALOG.map((o) => o.id)];
 const ORE_IDX = new Map<string | undefined, number>(ORES.map((o, i) => [o, i]));
 const WATER_MAX = 65535;
+/** 岩・背景壁と同じバイトの、プレイヤーが置いた印 */
+const PLACED = 0x40;
 
 /** 1マスぶんの窓口。読み書きは元の配列に直接効く */
 class TileView implements Tile {
@@ -24,15 +26,24 @@ class TileView implements Tile {
   }
   set rock(v: RockId) {
     const i = this.i;
-    this.s.base[i] = (this.s.base[i] & 0xf0) | ROCK_IDX.get(v)!;
+    // 岩が変わったら「置いた印」は消える
+    this.s.base[i] = (this.s.base[i] & 0x30) | ROCK_IDX.get(v)!;
     this.s.touch(i);
   }
   get backwall(): BackwallId {
-    return BACKWALLS[this.s.base[this.i] >> 4];
+    return BACKWALLS[(this.s.base[this.i] >> 4) & 3];
   }
   set backwall(v: BackwallId | undefined) {
     const i = this.i;
-    this.s.base[i] = (this.s.base[i] & 15) | (BACK_IDX.get(v ?? "none")! << 4);
+    this.s.base[i] = (this.s.base[i] & 0x4f) | (BACK_IDX.get(v ?? "none")! << 4);
+    this.s.touch(i);
+  }
+  get placed(): boolean {
+    return (this.s.base[this.i] & PLACED) !== 0;
+  }
+  set placed(v: boolean | undefined) {
+    const i = this.i;
+    this.s.base[i] = v ? this.s.base[i] | PLACED : this.s.base[i] & ~PLACED;
     this.s.touch(i);
   }
   get oreId(): string | undefined {
@@ -85,7 +96,7 @@ export class TileStore {
   }
 
   set(i: number, t: Tile): void {
-    this.base[i] = ROCK_IDX.get(t.rock)! | (BACK_IDX.get(t.backwall ?? "none")! << 4);
+    this.base[i] = ROCK_IDX.get(t.rock)! | (BACK_IDX.get(t.backwall ?? "none")! << 4) | (t.placed ? PLACED : 0);
     this.ore[i] = ORE_IDX.get(t.oreId) ?? 0;
     this.wat[i] = t.water === undefined ? 0 : Math.round(t.water * WATER_MAX);
     this.touch(i);
@@ -124,6 +135,7 @@ export class TileStore {
       const o: Tile = { rock: t.rock, backwall: t.backwall };
       if (t.oreId !== undefined) o.oreId = t.oreId;
       if (t.water !== undefined) o.water = t.water;
+      if (t.placed) o.placed = true;
       out[i] = o;
     }
     return out;

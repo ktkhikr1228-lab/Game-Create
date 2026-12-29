@@ -1,5 +1,6 @@
 import { PHYSICS } from "../data/physics";
 import type { WorldState } from "../world/types";
+import { floorBelow, isSolidAt as isSolid, moveBodyX, unembed } from "./slopes";
 
 export interface PlayerInput {
   moveDir: -1 | 0 | 1;
@@ -22,11 +23,6 @@ export interface PhysicsStepEvents {
 const COLLISION_EPS = 0.01;
 const WATER_SUBMERGE_THRESHOLD = 0.35;
 const SURFACE_EXIT_VEL = -345;
-
-function isSolid(state: WorldState, tx: number, ty: number): boolean {
-  if (tx < 0 || tx >= state.width || ty < 0 || ty >= state.height) return true;
-  return state.tiles.at(ty * state.width + tx).rock !== "air";
-}
 
 function getWaterAt(state: WorldState, tx: number, ty: number): number {
   if (tx < 0 || tx >= state.width || ty < 0 || ty >= state.height) return 0;
@@ -126,6 +122,9 @@ export function stepPlayerPhysics(
     p.animPhase += (movingFast ? 16.5 : 2.5) * dt;
     return events;
   }
+
+  unembed(state);
+  const wasGrounded = p.onGround;
 
   // 水中判定（ダッシュ可否・水中物理の基準）
   const inWater = samplePlayerInWater(state);
@@ -234,44 +233,14 @@ export function stepPlayerPhysics(
     p.vy = Math.min(PHYSICS.MAX_FALL_SPEED, p.vy + PHYSICS.GRAVITY * dt);
   }
 
-  // X方向移動＋精密衝突判定（2×3通路クリアランス確保＆壁スナップ）
+  // X方向移動＋精密衝突判定（2×3通路クリアランス確保＆壁スナップ＆坂）
   const dx = p.vx * dt;
-  if (dx !== 0) {
-    const nextX = p.x + dx;
-    const topTy = Math.floor((p.y + COLLISION_EPS) / T);
-    const botTy = Math.floor((p.y + ph - COLLISION_EPS) / T);
-    let hitTx: number | null = null;
-
-    if (dx > 0) {
-      const fromTx = Math.floor((p.x + pw - COLLISION_EPS) / T);
-      const toTx = Math.floor((nextX + pw) / T);
-      outerRight: for (let checkTx = fromTx; checkTx <= toTx; checkTx++) {
-        for (let ty = topTy; ty <= botTy; ty++) {
-          if (isSolid(state, checkTx, ty)) {
-            hitTx = checkTx;
-            break outerRight;
-          }
-        }
-      }
-    } else {
-      const fromTx = Math.floor((p.x + COLLISION_EPS) / T);
-      const toTx = Math.floor(nextX / T);
-      outerLeft: for (let checkTx = fromTx; checkTx >= toTx; checkTx--) {
-        for (let ty = topTy; ty <= botTy; ty++) {
-          if (isSolid(state, checkTx, ty)) {
-            hitTx = checkTx;
-            break outerLeft;
-          }
-        }
-      }
-    }
-
-    if (hitTx === null) {
-      p.x = nextX;
-    } else {
-      p.x = dx > 0 ? hitTx * T - pw : (hitTx + 1) * T;
-      p.vx = 0;
-    }
+  if (moveBodyX(state, dx)) p.vx = 0;
+  // 坂を下るとき、足が地面から離れて跳ねないように吸い付ける
+  if (wasGrounded && p.vy >= 0 && !inWater && p.coyoteTimer > 0) {
+    const feet = p.y + ph;
+    const floor = floorBelow(state, p.x, feet, Math.abs(dx) + 2);
+    if (floor !== null && floor > feet) p.y = floor - ph;
   }
 
   // Y方向移動＋精密衝突判定（接地・天井スナップ）
@@ -280,25 +249,12 @@ export function stepPlayerPhysics(
   const rightTx = Math.floor((p.x + pw - COLLISION_EPS) / T);
 
   if (dy > 0) {
-    const nextY = p.y + dy;
-    const fromTy = Math.floor((p.y + ph - COLLISION_EPS) / T);
-    const toTy = Math.floor((nextY + ph) / T);
-    let hitTy: number | null = null;
-
-    outerDown: for (let checkTy = fromTy; checkTy <= toTy; checkTy++) {
-      for (let tx = leftTx; tx <= rightTx; tx++) {
-        if (isSolid(state, tx, checkTy)) {
-          hitTy = checkTy;
-          break outerDown;
-        }
-      }
-    }
-
-    if (hitTy === null) {
-      p.y = nextY;
+    const floor = floorBelow(state, p.x, p.y + ph, dy);
+    if (floor === null) {
+      p.y += dy;
       p.onGround = false;
     } else {
-      p.y = hitTy * T - ph;
+      p.y = floor - ph;
       p.onGround = true;
       p.vy = 0;
     }
@@ -327,15 +283,7 @@ export function stepPlayerPhysics(
     }
   } else {
     // dy === 0（ダッシュ中等）：足元1px下の接地状態を維持・更新
-    const groundTy = Math.floor((p.y + ph + COLLISION_EPS) / T);
-    let grounded = false;
-    for (let tx = leftTx; tx <= rightTx; tx++) {
-      if (isSolid(state, tx, groundTy)) {
-        grounded = true;
-        break;
-      }
-    }
-    p.onGround = grounded;
+    p.onGround = floorBelow(state, p.x, p.y + ph, COLLISION_EPS) !== null;
   }
 
   // 移動後の水中状態を最新化

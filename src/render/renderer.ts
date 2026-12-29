@@ -1,3 +1,4 @@
+import { slopeAt, slopeDrawDrop } from "../systems/slopes";
 import { METAL_BY_ID } from "../data/metals";
 import { ORE_BY_ID, type OreDefinition } from "../data/ores";
 import { PHYSICS } from "../data/physics";
@@ -1258,6 +1259,8 @@ function drawContinuousLiquid(
 // メインワールド描画（シグネチャは src/main.ts と100%互換）
 // ============================================================================
 
+let drawDrop = 0;
+
 export function renderWorld(
   ctx: CanvasRenderingContext2D,
   state: WorldState,
@@ -1335,7 +1338,9 @@ export function renderWorld(
   // 1) 木の描画（地表の背景レイヤー・2倍高の大木に合わせてカリング範囲を拡張）
   for (const tree of state.trees) {
     if (tree.tx < startTx - 6 || tree.tx > endTx + 6) continue;
-    drawTreeSprite(ctx, tree, tree.tx * BLOCK_PX - camXi, tree.ty * BLOCK_PX - camYi);
+    // 坂に立つ木は、根元が浮かないように1マス埋めて描く（埋まった分は手前の地面に隠れる）
+    const sink = slopeAt(state, tree.tx, tree.ty) !== 0 ? BLOCK_PX : 0;
+    drawTreeSprite(ctx, tree, tree.tx * BLOCK_PX - camXi, tree.ty * BLOCK_PX - camYi + sink);
   }
 
   // 2) 背景壁（Backwall）の描画（空洞・掘った跡＋角落とし下の隙間防止）
@@ -1348,10 +1353,12 @@ export function renderWorld(
     for (let tx = startTx; tx <= endTx; tx++) {
       if (lfData && lfData[lightRowOff + tx] <= 0.03) continue; // 完全暗闇タイルは即スキップ
 
-      const bw = getBackwallAt(state, tx, ty);
+      const tile = tiles.at(rowOff + tx);
+      // 坂の空いた三角には、低い側のマスと同じ背景を出す（地表なら空のまま）
+      const slope = tile.rock === "air" ? 0 : slopeAt(state, tx, ty);
+      const bw = getBackwallAt(state, tx - slope, ty);
       if (bw === "none") continue;
 
-      const tile = tiles.at(rowOff + tx);
       // 固体タイルでも、周囲4近傍に空気がなければ完全に隠れるのでスキップ
       if (
         tile.rock !== "air" &&
@@ -1431,16 +1438,29 @@ export function renderWorld(
       const v = (tx * 31 + ty * 17) & 3;
       const hash = (tx * 37 + ty * 73) & 255;
 
-      const up = isSolid(tx, ty - 1);
+      // 坂は、空いている面（上と低い側）を塗らず、あとで斜めの面として描く
+      const slope = slopeAt(state, tx, ty);
+      const up = slope !== 0 || isSolid(tx, ty - 1);
       const dn = isSolid(tx, ty + 1);
-      const lt = isSolid(tx - 1, ty);
-      const rt = isSolid(tx + 1, ty);
+      const lt = slope === 1 || isSolid(tx - 1, ty);
+      const rt = slope === -1 || isSolid(tx + 1, ty);
 
       const tl = !up && !lt ? C : 0;
       const tr = !up && !rt ? C : 0;
       const br = !dn && !rt ? C : 0;
       const bl = !dn && !lt ? C : 0;
       const hasCornerCut = (tl | tr | br | bl) !== 0;
+
+      if (slope !== 0) {
+        // ドット絵に合わせて1pxずつの階段で切り抜く
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i < BLOCK_PX; i++) {
+          const hgt = i + 1;
+          ctx.rect(slope > 0 ? sx + i : sx + BLOCK_PX - 1 - i, sy + BLOCK_PX - hgt, 1, hgt);
+        }
+        ctx.clip();
+      }
 
       if (hasCornerCut) {
         ctx.save();
@@ -1492,7 +1512,7 @@ export function renderWorld(
       }
 
       // 4-c) 異種グループ（土系 vs 石系）の自然な地層ブレンド縁
-      if (up && ty > 0) {
+      if (up && slope === 0 && ty > 0) {
         const nr = tiles.at((ty - 1) * w + tx).rock;
         if (nr !== "air" && ROCK_VISUAL[nr].group !== vis.group) {
           drawStrataBlendEdge(ctx, sx, sy, "top", ROCK_VISUAL[nr].mid, hash);
@@ -1539,8 +1559,8 @@ export function renderWorld(
       }
 
       // 4-e) 空気に接する外周面だけ濃い輪郭線(2px)＋内側ハイライト(1px)/影(1px)
-      const edgeCol = rock === "grass" && up ? ROCK_VISUAL.dirt.edge : vis.edge;
-      const hiCol = rock === "grass" && up ? ROCK_VISUAL.dirt.hi : vis.hi;
+      const edgeCol = rock === "grass" && up && slope === 0 ? ROCK_VISUAL.dirt.edge : vis.edge;
+      const hiCol = rock === "grass" && up && slope === 0 ? ROCK_VISUAL.dirt.hi : vis.hi;
 
       if (!up) {
         ctx.fillStyle = edgeCol;
@@ -1573,6 +1593,26 @@ export function renderWorld(
       }
 
       if (hasCornerCut) {
+        ctx.restore();
+      }
+
+      if (slope !== 0) {
+        for (let i = 0; i < BLOCK_PX; i++) {
+          const x = slope > 0 ? sx + i : sx + BLOCK_PX - 1 - i;
+          const y = sy + BLOCK_PX - 1 - i;
+          const room = i + 1;
+          if (rock === "grass") {
+            ctx.fillStyle = "#3a7832";
+            ctx.fillRect(x, y, 1, Math.min(room, 7 + ((i * 5 + hash) % 3)));
+            ctx.fillStyle = "#5ea844";
+            ctx.fillRect(x, y + 2, 1, Math.min(Math.max(0, room - 2), 2));
+          } else {
+            ctx.fillStyle = hiCol;
+            ctx.fillRect(x, y + 2, 1, Math.min(Math.max(0, room - 2), 2));
+          }
+          ctx.fillStyle = edgeCol;
+          ctx.fillRect(x, y, 1, Math.min(room, 3));
+        }
         ctx.restore();
       }
 
@@ -1719,7 +1759,9 @@ export function renderWorld(
       ctx.restore();
     }
   }
-  drawCharacter(ctx, p, p.x, p.y, p.facing, camXi, camYi, false, effects?.heldItem);
+  // 坂では絵だけを地面に合わせて下げる（急に動かないよう少しずつ寄せる）
+  drawDrop += (slopeDrawDrop(state) - drawDrop) * 0.4;
+  drawCharacter(ctx, p, p.x, p.y + drawDrop, p.facing, camXi, camYi, false, effects?.heldItem);
 
   // 9) 掘り進み：次に掘るマスをまとめて囲む（最初の1マスは明るく）
   if (effects?.digCells) {
