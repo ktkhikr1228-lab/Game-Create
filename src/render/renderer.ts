@@ -419,6 +419,8 @@ type OrePalette4 = readonly [string, string, string, string]; // [c0 暗縁, c1 
 
 const ORE_PALETTE_4: Record<string, OrePalette4> = {
   // 銅(5)
+  copper_stain: ["#2a5f4a", "#3f9a72", "#74c39b", "#a9dcc0"],
+  iron_stain: ["#5e2c17", "#9c5128", "#c67a41", "#dca268"],
   native_copper: ["#632a14", "#d46b35", "#f5a66c", "#ffe0b8"],
   malachite: ["#12472e", "#268c58", "#56cf85", "#b5ffd0"],
   azurite: ["#112459", "#244fb8", "#548bf5", "#b8d8ff"],
@@ -466,8 +468,10 @@ function hashString(str: string): number {
 
 const oreSpriteCache = new Map<string, HTMLCanvasElement>();
 
-function getOreSprite(ore: OreDefinition): HTMLCanvasElement {
-  const cached = oreSpriteCache.get(ore.id);
+/** @param variant 同じ模様が並んで見えないようにする番号（染みだけで使う） */
+function getOreSprite(ore: OreDefinition, variant = 0): HTMLCanvasElement {
+  const key = `${ore.id}:${variant}`;
+  const cached = oreSpriteCache.get(key);
   if (cached) return cached;
 
   const pal: OrePalette4 = ORE_PALETTE_4[ore.id] ?? [
@@ -477,7 +481,7 @@ function getOreSprite(ore: OreDefinition): HTMLCanvasElement {
     "#ffffff",
   ];
   const [c0, c1, c2, c3] = pal;
-  const seed = hashString(ore.id);
+  const seed = hashString(ore.id) + variant * 7919;
   const r = seededRng(seed);
 
   const canvas = makeCanvas(BLOCK_PX, BLOCK_PX, (g) => {
@@ -583,10 +587,31 @@ function getOreSprite(ore: OreDefinition): HTMLCanvasElement {
       p(6, 6, c3, 2, 2);
       p(11, 9, c3, 1, 1);
       p(4, 4, c3, 1, 1);
+    } else if (ore.silhouette === "stain") {
+      // ⑦ 染み：石の地が透けるように、色を薄く重ねて縁までにじませる
+      for (let i = 0; i < 13; i++) {
+        const w = 4 + Math.floor(r() * 7);
+        const x = Math.floor(r() * BLOCK_PX) - 3;
+        const y = Math.floor(r() * BLOCK_PX);
+        g.globalAlpha = 0.68;
+        g.fillStyle = i % 3 === 0 ? c0 : c1;
+        g.fillRect(x, y, w, 2 + Math.floor(r() * 2));
+        g.globalAlpha = 0.9;
+        g.fillStyle = i % 4 === 0 ? c2 : c1;
+        g.fillRect(x + 1, y, Math.max(1, w - 3), 1);
+      }
+      // 上から垂れた筋
+      for (let i = 0; i < 3; i++) {
+        const x = Math.floor(r() * BLOCK_PX);
+        g.globalAlpha = 0.6;
+        g.fillStyle = c1;
+        g.fillRect(x, 0, 1, 6 + Math.floor(r() * 12));
+      }
+      g.globalAlpha = 1;
     }
   });
 
-  oreSpriteCache.set(ore.id, canvas);
+  oreSpriteCache.set(key, canvas);
   return canvas;
 }
 
@@ -1545,7 +1570,7 @@ export function renderWorld(
             ctx.fillStyle = `${ore.glowColor}33`;
             ctx.fillRect(sx, sy, BLOCK_PX, BLOCK_PX);
           }
-          ctx.drawImage(getOreSprite(ore), sx, sy);
+          ctx.drawImage(getOreSprite(ore, ore.silhouette === "stain" ? (tx * 7 + ty * 13) & 3 : 0), sx, sy);
 
           // 明るく照らされた金属・発光鉱石の控えめなキラッ演出
           if (lv > 0.35 && (ore.luster === "metallic" || ore.luster === "luminescent" || ore.luster === "iridescent")) {

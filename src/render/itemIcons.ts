@@ -97,6 +97,8 @@ const HOST_ROCK_PALETTE: Record<HostRockKey, Palette3> = {
 
 const ORE_HOST_ROCK: Record<string, HostRockKey> = {
   native_copper: "stone",
+  copper_stain: "stone",
+  iron_stain: "stone",
   malachite: "stone",
   azurite: "stone",
   cuprite: "stone",
@@ -158,6 +160,8 @@ const ORE_PALETTE_4: Record<string, Palette4> = {
   // オリジナル(2)
   lantern_stone: ["#805414", "#e8a935", "#ffe97d", "#ffffff"],
   cryo_ore: ["#103c5c", "#298fd4", "#7de8ff", "#e8ffff"],
+  copper_stain: ["#2a5f4a", "#3f9a72", "#74c39b", "#a9dcc0"],
+  iron_stain: ["#5e2c17", "#9c5128", "#c67a41", "#dca268"],
 };
 
 const ROCK_BLOCK_STYLE: Record<
@@ -434,6 +438,15 @@ export function getOreIcon(oreId: string): string {
         if (i % 3 === 0 && !isIridescent) {
           px(g, gx + 1, gy + 1, c3, 1, 1);
         }
+      }
+    } else if (silhouette === "stain") {
+      // ⑦ 染み（石の表面ににじむ色）
+      for (let i = 0; i < 9; i++) {
+        const w = 3 + Math.floor(r() * 4);
+        const x = 1 + Math.floor(r() * (14 - w));
+        const y = 2 + Math.floor(r() * 10);
+        px(g, x, y, i % 3 === 0 ? c0 : c1, w, 2);
+        if (i % 2 === 0) px(g, x + 1, y, c2, w - 2, 1);
       }
     } else {
       // ⑥ 発光・冷気脈

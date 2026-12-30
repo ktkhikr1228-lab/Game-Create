@@ -147,7 +147,11 @@ export interface WorldState {
   starterCaveDir?: 1 | -1;
   starterCaveKind?: StarterEntranceKind;
   /** 生成時の特徴（デバッグ・検証用）：バイオーム反転、地域ごとの地形タイプ、裂け目の数、地表から入れる洞窟の口の数、洞窟の密度 */
+  /** この世界を作った生成の版（続きを保存するときも、この版のまま書く） */
+  genVersion?: number;
   genInfo?: {
+    /** 鉱脈の露頭がある列（左から順） */
+    outcrops?: number[];
     /** バイオームの並びと幅（"biome:幅"） */
     biomes: string[];
     terrain: string[];

@@ -35,6 +35,14 @@ export function getSmeltPreview(oreId: string, count: number, furnaceTier: numbe
   };
 }
 
+/** 染みた石など、精錬すると別の鉱石が取れるものの見込み。対象でなければ null */
+export function getRefinePreview(oreId: string, count: number) {
+  const to = ORE_BY_ID[oreId]?.refinesTo;
+  if (!to) return null;
+  const amount = Math.floor(count / to.per);
+  return { oreId: to.oreId, nameJa: ORE_BY_ID[to.oreId].nameJa, per: to.per, amount, used: amount * to.per };
+}
+
 /** すべてのワールド変更をAction経由で適用（将来のマルチプレイ同期にそのまま対応） */
 export function applyAction(state: WorldState, action: WorldAction): ActionResult {
   switch (action.type) {
@@ -110,6 +118,18 @@ export function applyAction(state: WorldState, action: WorldAction): ActionResul
       const { oreId, count, furnaceTier } = action;
       const owned = state.inventory.ores[oreId] ?? 0;
       if (count <= 0 || owned < count) return { ok: false, message: "鉱石が足りません" };
+      const refine = getRefinePreview(oreId, count);
+      if (refine) {
+        if (refine.amount === 0) {
+          state.message = `${refine.per}個で${refine.nameJa}が1個取れる`;
+          return { ok: false, message: state.message };
+        }
+        state.inventory.ores[oreId] = owned - refine.used;
+        state.inventory.ores[refine.oreId] = (state.inventory.ores[refine.oreId] ?? 0) + refine.amount;
+        if (!state.discoveredOres.includes(refine.oreId)) state.discoveredOres.push(refine.oreId);
+        state.message = `${refine.nameJa} ×${refine.amount} を取り出した`;
+        return { ok: true, message: state.message };
+      }
       const preview = getSmeltPreview(oreId, count, furnaceTier);
       if (!preview.canSmelt || !preview.metalId) {
         state.message = preview.reason ?? "精錬できません";

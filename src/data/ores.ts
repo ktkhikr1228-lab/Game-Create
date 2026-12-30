@@ -6,7 +6,8 @@ export type OreSilhouetteCategory =
   | "cube_crystal"
   | "needle_column"
   | "grain_polyhedron"
-  | "glow_cryo_vein";
+  | "glow_cryo_vein"
+  | "stain";
 
 export type LusterType =
   | "metallic"
@@ -34,6 +35,8 @@ export interface OreDefinition {
   noFurnace?: boolean;
   minFurnaceTier: number;
   hardness: number;
+  /** 金属ではなく別の鉱石が取れるもの：per 個につき1個（余りは残る） */
+  refinesTo?: { oreId: string; per: number };
 }
 
 export const ORE_CATALOG: readonly OreDefinition[] = [
@@ -206,6 +209,23 @@ export const ORE_CATALOG: readonly OreDefinition[] = [
     primaryColors: ["#D8F3FF", "#74C0FC"], glowColor: "#A5D8FF", luster: "luminescent",
     visualNote: "青白い冷気が滲む結晶脈", tier: 3, enabledInAlpha: true,
     metal: null, yieldPerOre: 0, minFurnaceTier: 3, hardness: 12,
+  },
+
+  // ⑦ 染み（鉱脈の露頭と、鉱脈のまわりの岩。名前・個数は仮）
+  // セーブは並び順の番号で持つので、新しい鉱石は必ず最後に足す
+  {
+    id: "copper_stain", nameJa: "緑に染みた石", silhouette: "stain",
+    primaryColors: ["#3f9a72", "#2a6f55"], luster: "earthy",
+    visualNote: "割れ目に沿って緑がにじんだ石", tier: 1, enabledInAlpha: true,
+    metal: null, yieldPerOre: 0, minFurnaceTier: 1, hardness: 5,
+    refinesTo: { oreId: "malachite", per: 4 },
+  },
+  {
+    id: "iron_stain", nameJa: "赤茶に焼けた石", silhouette: "stain",
+    primaryColors: ["#a3552a", "#6f3419"], luster: "earthy",
+    visualNote: "錆びたように赤茶けた、もろい石", tier: 1, enabledInAlpha: true,
+    metal: null, yieldPerOre: 0, minFurnaceTier: 1, hardness: 5,
+    refinesTo: { oreId: "limonite", per: 4 },
   },
 ] as const;
 

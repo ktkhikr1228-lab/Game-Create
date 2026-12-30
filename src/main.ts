@@ -14,7 +14,7 @@ import {
 } from "./render/itemIcons";
 import { renderWorld, type ActiveMiningCrack, type RenderEffects } from "./render/renderer";
 import { renderHybridLogo, startTitleBackground, type TitleTimeMode } from "./render/titleScreen";
-import { applyAction, getSmeltPreview } from "./systems/actions";
+import { applyAction, getRefinePreview, getSmeltPreview } from "./systems/actions";
 import { localTransport } from "./systems/api";
 import { calcMiningSwings, meetsRequirements } from "./systems/mining";
 import { stepPlayerPhysics } from "./systems/playerPhysics";
@@ -917,8 +917,12 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
           const ore = ORE_BY_ID[id];
           const isCoal = id === "coal";
           const preview = getSmeltPreview(id, count, 1);
+          const refine = getRefinePreview(id, count);
+          const canSmelt = refine ? refine.amount > 0 : preview.canSmelt;
           const detail = isCoal
             ? "燃料素材（v0.11で消費実装予定）"
+            : refine
+              ? `→ ${refine.nameJa} ×${refine.amount}（${refine.per}個で1個）`
             : preview.canSmelt
               ? `→ ${preview.metalName} ×${preview.metalAmount}`
               : `（${preview.reason}）`;
@@ -929,7 +933,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
                 <img class="px-icon" src="${getOreIcon(id)}" width="24" height="24" alt="${ore?.nameJa ?? id}" />
                 <span>${ore?.nameJa ?? id} ×${count} <small style="color:${detailCol};">${detail}</small></span>
               </span>
-              ${isCoal ? "" : `<button class="sm-btn" data-smelt="${id}" ${preview.canSmelt ? "" : "disabled"}>まとめて精錬</button>`}
+              ${isCoal ? "" : `<button class="sm-btn" data-smelt="${id}" ${canSmelt ? "" : "disabled"}>まとめて精錬</button>`}
             </div>
           `;
         }).join("");
@@ -1036,9 +1040,12 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
           .map(([id, cnt]) => {
             const ore = ORE_BY_ID[id];
             const preview = getSmeltPreview(id, 1, 1);
+            const refine = getRefinePreview(id, 1);
             const note =
               id === "coal"
                 ? "燃料素材（v0.11で消費実装予定）"
+                : refine
+                  ? `精錬可 → ${refine.nameJa}（${refine.per}個で1個）`
                 : preview.canSmelt
                   ? `T1精錬可 → ${preview.metalName}`
                   : ore?.metal
@@ -1424,6 +1431,18 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     const townTx = Math.round((state.furnaceTx + state.anvilTx) / 2);
 
     switch (target) {
+      case "outcrop": {
+        // 押すたびに、右どなりの露頭へ
+        const outcrops = state.genInfo?.outcrops ?? [];
+        if (outcrops.length === 0) {
+          showToast("この世界には露頭がない");
+          break;
+        }
+        const here = state.player.x / BLOCK_PX;
+        const pickTx = outcrops.find((x) => x > here + 6) ?? outcrops[0];
+        teleportPlayerToTile(pickTx, findSafeSurfaceFloorY(pickTx), "露頭");
+        break;
+      }
       case "wetland": {
         const cols: number[] = [];
         for (let tx = 4; tx < state.width - 4; tx++) {
@@ -1724,6 +1743,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
           <button type="button" class="dbg-btn" data-dbg-warp="cave">序盤洞窟</button>
           <button type="button" class="dbg-btn" data-dbg-warp="forest">森林</button>
           <button type="button" class="dbg-btn" data-dbg-warp="highland">高台</button>
+          <button type="button" class="dbg-btn" data-dbg-warp="outcrop">露頭</button>
           <button type="button" class="dbg-btn" data-dbg-warp="mid">中層</button>
           <button type="button" class="dbg-btn" data-dbg-warp="deep">深層</button>
         </div>

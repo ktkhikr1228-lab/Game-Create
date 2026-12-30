@@ -335,7 +335,9 @@ export const WORLD_SIZES = {
 export type WorldSizeId = keyof typeof WORLD_SIZES;
 
 /** 生成の結果が変わる直しを入れたら上げる（大の世界のセーブは「シード＋差分」なので、版が違うと復元できない） */
-export const GEN_VERSION = 2;
+export const GEN_VERSION = 3;
+/** これより前の版のセーブは復元できない。2＝露頭がないだけで、ほかは同じ */
+export const GEN_VERSION_MIN = 2;
 
 /** 縦方向の決まり（地表からの深さ、ブロック単位） */
 interface DepthProfile {
@@ -396,7 +398,7 @@ function rollLargeBiomeLayout(rng: SeededRng, width: number): BiomeSegment[] {
 /** 地域ごとの地形タイプ */
 type TerrainKind = "plains" | "hills" | "rugged" | "mountain" | "mesa";
 
-export function generateWorld(seed: number, width = 320, height = 168): WorldState {
+export function generateWorld(seed: number, width = 320, height = 168, genVersion = GEN_VERSION): WorldState {
   const rng = new SeededRng(seed);
   const large = height >= 600;
   const D = large ? LARGE_DEPTHS : SMALL_DEPTHS;
@@ -1986,8 +1988,67 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     }
   }
 
-  // 5) 木の生成（ランダム間隔 3〜11・個体差 scale/variant・水中木/浮き木ゼロ）
+  // 4e) 鉱脈の露頭（大の世界だけ）：地表に染みた石が顔を出し、そこから鉱脈が斜めに地下へ続く
+  // 緑の染み＝銅（上は孔雀石、深くなると黄銅鉱）、赤茶の焼け＝鉄と硫化鉱物（上は褐鉄鉱、下は赤鉄鉱・黄鉄鉱）
+  // 木などの配置を変えないよう、乱数は別に持つ
   const surfaceForbidden = new Uint8Array(width);
+  const outcrops: number[] = [];
+  if (large && genVersion >= 3) {
+    const orng = new SeededRng((seed ^ 0x5bd1e995) >>> 0);
+    let starterMin = townMinTx;
+    let starterMax = townMaxTx;
+    for (const c of starterCols) {
+      starterMin = Math.min(starterMin, c.tx);
+      starterMax = Math.max(starterMax, c.tx);
+    }
+    const clearAt = (x: number) =>
+      (x < starterMin - 12 || x > starterMax + 12) &&
+      !waterBasins.some((b) => x >= b.startTx - 8 && x <= b.endTx + 8) &&
+      tiles.at(idx(x, surfaceY[x])).rock !== "air";
+    for (let x0 = 30 + orng.int(0, 80); x0 < width - 30; x0 += orng.int(90, 210)) {
+      let ok = true;
+      for (let x = x0 - 6; x <= x0 + 6; x++) if (!clearAt(x)) ok = false;
+      if (!ok) continue;
+      const copper = orng.next() < 0.5;
+      const stain = copper ? "copper_stain" : "iron_stain";
+      const dir = orng.next() < 0.5 ? -1 : 1;
+      const slant = 0.25 + orng.next() * 0.8; // 1段下がるごとに横へ動く量
+      const reach = orng.int(28, 70); // 鉱脈が届く深さ
+      const patch = orng.int(3, 5); // 地表に出る岩の半分の幅
+      const phase = orng.next() * 6.28;
+      const y0 = surfaceY[x0];
+      for (let d = -3; d <= reach; d++) {
+        const cx = x0 + dir * slant * Math.max(0, d) + Math.sin(d * 0.22 + phase) * 1.5;
+        // 鉱脈は太ったり細ったりしながら、先で細くなって終わる
+        const core = Math.max(0.6, (1.5 + Math.sin(d * 0.35 + phase * 2) * 0.8) * (d > reach - 10 ? 0.6 : 1));
+        const bare = d < 12 ? patch * (1 - Math.max(0, d) / 20) : 0;
+        const span = Math.ceil(Math.max(core + 2, bare));
+        for (let x = Math.floor(cx) - span; x <= Math.ceil(cx) + span; x++) {
+          const y = y0 + d;
+          if (x < 2 || x >= width - 2 || y < surfaceY[x] || y >= height - 3) continue;
+          const t = tiles.at(idx(x, y));
+          const off = Math.abs(x - cx);
+          // 地表の近くは、土をはがして岩を出す
+          if (off <= bare + orng.next() * 0.8 && (t.rock === "grass" || t.rock === "dirt" || t.rock === "mud" || t.rock === "sand")) t.rock = "stone";
+          if (!isStoneRock(t.rock)) continue;
+          const depth = y - surfaceY[x];
+          const r = orng.next();
+          if (depth >= 3 && off <= core && r < 0.72) {
+            const pick = orng.next();
+            t.oreId = copper
+              ? depth < 35 ? (pick < 0.8 ? "malachite" : "native_copper") : (pick < 0.75 ? "chalcopyrite" : "cuprite")
+              : depth < 25 ? (pick < 0.85 ? "limonite" : "pyrite") : (pick < 0.55 ? "hematite" : pick < 0.85 ? "pyrite" : "chalcopyrite");
+          } else if (t.oreId === undefined && r < (depth < 12 ? (off <= core + 1.5 ? 0.85 : 0.45) : off <= core + 1.6 ? 0.3 : 0)) {
+            t.oreId = stain;
+          }
+        }
+      }
+      outcrops.push(x0);
+      for (let x = x0 - patch; x <= x0 + patch; x++) surfaceForbidden[x] = 1;
+    }
+  }
+
+  // 5) 木の生成（ランダム間隔 3〜11・個体差 scale/variant・水中木/浮き木ゼロ）
   for (let tx = 0; tx < width; tx++) {
     const sy = surfaceY[tx];
     if (tiles.at(idx(tx, sy)).rock === "air") {
@@ -2146,7 +2207,9 @@ export function generateWorld(seed: number, width = 320, height = 168): WorldSta
     starterCaveMouthTx: mouthTx,
     starterCaveDir: caveDir,
     starterCaveKind: entranceKind,
+    genVersion,
     genInfo: {
+      outcrops,
       biomes: layout.map((g) => `${g.biome}:${g.end - g.start + 1}`),
       terrain: terrainKinds,
       chasms: chasmsMade,
