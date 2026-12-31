@@ -9,7 +9,7 @@ export function reachableStands(w: WorldState): Uint8Array {
   const H = w.height;
   const solidAt = (x: number, y: number) => {
     if (x < 0 || x >= W || y < 0 || y >= H) return true;
-    return w.tiles[y * W + x].rock !== "air";
+    return w.tiles.at(y * W + x).rock !== "air";
   };
   const airCols = (x0: number, x1: number, y0: number, y1: number) => {
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (solidAt(x, y)) return false;

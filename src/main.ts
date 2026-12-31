@@ -14,14 +14,16 @@ import {
 } from "./render/itemIcons";
 import { renderWorld, type ActiveMiningCrack, type RenderEffects } from "./render/renderer";
 import { renderHybridLogo, startTitleBackground, type TitleTimeMode } from "./render/titleScreen";
-import { applyAction, getSmeltPreview } from "./systems/actions";
+import { applyAction, getRefinePreview, getSmeltPreview } from "./systems/actions";
 import { localTransport } from "./systems/api";
 import { calcMiningSwings, meetsRequirements } from "./systems/mining";
 import { stepPlayerPhysics } from "./systems/playerPhysics";
 import { TUNE_DEFS, applySavedTuning, resetTuning, setTuning, tuningJson, type TuneKey } from "./systems/physicsTuning";
 import { hasSavedWorld, loadWorld, saveWorld } from "./systems/storage";
+import { planDig, slideToward, type DigLine, type DigPlan } from "./systems/digAssist";
 import { stepWaterSimulation } from "./systems/waterSim";
-import { generateWorld } from "./world/generator";
+import { WORLD_SIZES, generateWorld, type WorldSizeId } from "./world/generator";
+import { TileStore } from "./world/tileStore";
 import {
   CU_SN_STEP,
   FIRST_ALLOY_SN_PCT,
@@ -40,6 +42,7 @@ import {
   type Particle,
   type WorldAction,
   type WorldState,
+  type Tile,
 } from "./world/types";
 
 const app = document.getElementById("app")!;
@@ -111,7 +114,7 @@ function normalizeWorldState(state: WorldState): WorldState {
     for (let tx = 0; tx < state.width; tx++) {
       let foundY = state.baseSurfaceY ?? 30;
       for (let ty = 0; ty < state.height; ty++) {
-        const tile = state.tiles[ty * state.width + tx];
+        const tile = state.tiles.at(ty * state.width + tx);
         if (tile && tile.rock !== "air") {
           foundY = ty;
           break;
@@ -122,20 +125,23 @@ function normalizeWorldState(state: WorldState): WorldState {
     state.surfaceY = reconstructed;
   }
 
-  // 旧セーブデータ向け：背景壁（backwall）の補完
-  for (let ty = 0; ty < state.height; ty++) {
-    for (let tx = 0; tx < state.width; tx++) {
-      const tile = state.tiles[ty * state.width + tx];
-      if (!tile || tile.backwall !== undefined) continue;
-      const sy = state.surfaceY[tx] ?? state.baseSurfaceY;
-      if (ty <= sy) {
-        tile.backwall = "none";
-      } else if (ty - sy < 5) {
-        tile.backwall = "dirt";
-      } else {
-        tile.backwall = "stone";
+  // 前の版のセーブ（1マス1オブジェクトの配列）：背景壁を補ってから、詰めた形に移す
+  if (Array.isArray(state.tiles)) {
+    for (let ty = 0; ty < state.height; ty++) {
+      for (let tx = 0; tx < state.width; tx++) {
+        const tile = state.tiles.at(ty * state.width + tx);
+        if (!tile || tile.backwall !== undefined) continue;
+        const sy = state.surfaceY[tx] ?? state.baseSurfaceY;
+        if (ty <= sy) {
+          tile.backwall = "none";
+        } else if (ty - sy < 5) {
+          tile.backwall = "dirt";
+        } else {
+          tile.backwall = "stone";
+        }
       }
     }
+    state.tiles = TileStore.from(state.tiles as unknown as Tile[]);
   }
 
   // 旧セーブデータ向け：木の個体差パラメータ＆伐採HP補完
@@ -160,6 +166,7 @@ function injectStyles(): void {
     html, body, #app { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0d1017; color: #eef2f8; font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; }
     canvas { display: block; image-rendering: pixelated; }
     img.px-icon { image-rendering: pixelated; display: block; }
+    .world-loading { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(13,16,23,0.82); color: #eef2f8; font-size: 18px; font-weight: 700; }
     .title-bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; }
     .title-screen { position: relative; z-index: 2; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
     .title-top { position: fixed; top: 12px; right: 12px; z-index: 5; display: inline-flex; gap: 4px; background: rgba(15,19,28,0.78); border: 2px solid #2b3344; border-radius: 8px; padding: 3px; }
@@ -296,7 +303,8 @@ function showTitleScreen(): void {
         <p style="font-size:13px; color:#eef4fc; text-shadow:0 2px 6px rgba(0,0,0,0.9); margin-top:8px;">掘って、焼いて、道具を鍛える2D鉱山クラフト · v0.1</p>
       </div>
       <div style="display:flex; flex-direction:column; gap:10px;">
-        <button class="btn primary" id="btnNew">はじめから</button>
+        <button class="btn primary" id="btnNew">はじめから（大の世界）</button>
+        <button class="btn" id="btnNewSmall">はじめから（小の世界）</button>
         <button class="btn" id="btnContinue" ${canContinue ? "" : "disabled style='opacity:0.45'"}>つづきから</button>
       </div>
     </div>
@@ -312,20 +320,39 @@ function showTitleScreen(): void {
     });
   });
 
-  document.getElementById("btnNew")!.addEventListener("click", () => {
-    stopBg();
-    const world = generateWorld(Date.now() & 0xfffffff);
-    saveWorld(world);
-    startGame(world);
-  });
-
-  document.getElementById("btnContinue")!.addEventListener("click", () => {
-    const loaded = loadWorld();
-    if (loaded) {
+  // 大の世界は作るのに数秒かかるので、先に「作っています」を画面に出してから始める
+  const withLoading = (label: string, work: () => void) => {
+    const el = document.createElement("div");
+    el.className = "world-loading";
+    el.textContent = label;
+    app.appendChild(el);
+    requestAnimationFrame(() => setTimeout(() => {
+      work();
+      el.remove();
+    }, 30));
+  };
+  const startNew = (sizeId: WorldSizeId) =>
+    withLoading("世界を作っています…", () => {
       stopBg();
-      startGame(normalizeWorldState(loaded));
-    }
-  });
+      const { width, height } = WORLD_SIZES[sizeId];
+      const world = generateWorld(Date.now() & 0xfffffff, width, height);
+      saveWorld(world);
+      startGame(world);
+    });
+  document.getElementById("btnNew")!.addEventListener("click", () => startNew("large"));
+  document.getElementById("btnNewSmall")!.addEventListener("click", () => startNew("small"));
+
+  document.getElementById("btnContinue")!.addEventListener("click", () =>
+    withLoading("世界を読み込んでいます…", () => {
+      const loaded = loadWorld();
+      if (loaded) {
+        stopBg();
+        startGame(normalizeWorldState(loaded));
+      } else {
+        window.alert("このセーブは読み込めませんでした（世界の作り方が変わったか、データが壊れています）");
+      }
+    }),
+  );
 }
 
 function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): void {
@@ -420,6 +447,18 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   let hoverTx = -1;
   let hoverTy = -1;
   let hoverInReach = false;
+  /** 狙っている位置（ブロック単位の小数） */
+  let aimX = 0;
+  let aimY = 0;
+  /** 掘り進みで次に掘るマス（1マス掘りのとき・ツルハシ以外のときは null） */
+  let digPlan: DigPlan | null = null;
+  /** 押しっぱなしの間、同じ角度の線を掘り続けるためのもの */
+  let digLock: DigLine | null = null;
+  let digHintShown = false;
+  /** 掘り始めてからマウスを動かしたか（動かしたら、掘りかけのマスより新しい狙いを優先する） */
+  let aimMoved = false;
+  let aimMovedFromX = 0;
+  let aimMovedFromY = 0;
 
   let leftMouseDown = false;
   let chopCooldown = 0;
@@ -663,6 +702,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
 
   function clearMiningState(): void {
     leftMouseDown = false;
+    digLock = null;
     activeMining = null;
     chopCooldown = 0;
     lastHardWarnKey = "";
@@ -714,15 +754,30 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       hoverTx = -1;
       hoverTy = -1;
       hoverInReach = false;
+      digPlan = null;
       return;
     }
     const rect = canvas.getBoundingClientRect();
-    hoverTx = Math.floor((pointerClientX - rect.left + camX) / BLOCK_PX);
-    hoverTy = Math.floor((pointerClientY - rect.top + camY) / BLOCK_PX);
+    aimX = (pointerClientX - rect.left + camX) / BLOCK_PX;
+    aimY = (pointerClientY - rect.top + camY) / BLOCK_PX;
+    hoverTx = Math.floor(aimX);
+    hoverTy = Math.floor(aimY);
     const p = state.player;
     const pCx = (p.x + PHYSICS.PLAYER_W / 2) / BLOCK_PX;
     const pCy = (p.y + PHYSICS.PLAYER_H / 2) / BLOCK_PX;
     hoverInReach = Math.hypot(hoverTx + 0.5 - pCx, hoverTy + 0.5 - pCy) <= p.pickaxe.reachBlocks;
+
+    if (!isDigForward()) {
+      digPlan = null;
+      return;
+    }
+    digPlan = planDig(state, aimX, aimY, hoverInReach, leftMouseDown ? digLock : null);
+    digLock = leftMouseDown ? digPlan.line : null;
+  }
+
+  /** 掘り進みで掘るか（普段はこちら。E を押している間だけ、狙った1マスを掘る） */
+  function isDigForward(): boolean {
+    return getCurrentHotbarSlot().kind === "pickaxe" && !keys.has("KeyE");
   }
 
   function tileOverlapsPlayer(tx: number, ty: number): boolean {
@@ -862,8 +917,12 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
           const ore = ORE_BY_ID[id];
           const isCoal = id === "coal";
           const preview = getSmeltPreview(id, count, 1);
+          const refine = getRefinePreview(id, count);
+          const canSmelt = refine ? refine.amount > 0 : preview.canSmelt;
           const detail = isCoal
             ? "燃料素材（v0.11で消費実装予定）"
+            : refine
+              ? `→ ${refine.nameJa} ×${refine.amount}（${refine.per}個で1個）`
             : preview.canSmelt
               ? `→ ${preview.metalName} ×${preview.metalAmount}`
               : `（${preview.reason}）`;
@@ -874,7 +933,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
                 <img class="px-icon" src="${getOreIcon(id)}" width="24" height="24" alt="${ore?.nameJa ?? id}" />
                 <span>${ore?.nameJa ?? id} ×${count} <small style="color:${detailCol};">${detail}</small></span>
               </span>
-              ${isCoal ? "" : `<button class="sm-btn" data-smelt="${id}" ${preview.canSmelt ? "" : "disabled"}>まとめて精錬</button>`}
+              ${isCoal ? "" : `<button class="sm-btn" data-smelt="${id}" ${canSmelt ? "" : "disabled"}>まとめて精錬</button>`}
             </div>
           `;
         }).join("");
@@ -981,9 +1040,12 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
           .map(([id, cnt]) => {
             const ore = ORE_BY_ID[id];
             const preview = getSmeltPreview(id, 1, 1);
+            const refine = getRefinePreview(id, 1);
             const note =
               id === "coal"
                 ? "燃料素材（v0.11で消費実装予定）"
+                : refine
+                  ? `精錬可 → ${refine.nameJa}（${refine.per}個で1個）`
                 : preview.canSmelt
                   ? `T1精錬可 → ${preview.metalName}`
                   : ore?.metal
@@ -1231,9 +1293,17 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   function findSurfaceGroundY(tx: number): number {
     const cx = Math.max(1, Math.min(state.width - 2, tx));
     for (let ty = 0; ty < state.height; ty++) {
-      if (state.tiles[ty * state.width + cx].rock !== "air") return ty;
+      if (state.tiles.at(ty * state.width + cx).rock !== "air") return ty;
     }
     return state.surfaceY[cx] ?? state.baseSurfaceY;
+  }
+
+  /** 裂け目・洞窟の口・川で地面が抜けていない列か（左右1列も見る） */
+  function isGroundIntact(tx: number): boolean {
+    for (let x = tx - 1; x <= tx + 1; x++) {
+      if (Math.abs(findSurfaceGroundY(x) - (state.surfaceY[x] ?? state.baseSurfaceY)) > 1) return false;
+    }
+    return true;
   }
 
   function findSafeSurfaceFloorY(tx: number): number {
@@ -1249,7 +1319,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     for (let ty = minTy; ty <= maxTy; ty++) {
       for (let tx = minTx; tx <= maxTx; tx++) {
         if (tx < 0 || tx >= state.width || ty < 0 || ty >= state.height) return true;
-        if (state.tiles[ty * state.width + tx].rock !== "air") return true;
+        if (state.tiles.at(ty * state.width + tx).rock !== "air") return true;
       }
     }
     return false;
@@ -1304,7 +1374,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     for (let ty = minTy; ty <= maxTy; ty++) {
       const rowOff = ty * state.width;
       for (let tx = minTx; tx <= maxTx; tx++) {
-        if (state.tiles[rowOff + tx].rock !== "air") return false;
+        if (state.tiles.at(rowOff + tx).rock !== "air") return false;
       }
     }
     return true;
@@ -1314,13 +1384,13 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     const centerTx = Math.round((state.furnaceTx + state.anvilTx) / 2);
     let best: { tx: number; floorTy: number; score: number } | null = null;
 
-    // 1) 既存の自然な空洞（3×4以上の空気＋床あり）を優先探索
-    for (let tx = 4; tx < state.width - 4; tx++) {
+    // 1) 既存の自然な空洞（3×4以上の空気＋床あり）を優先探索（町から600マス以内）
+    for (let tx = Math.max(4, centerTx - 600); tx < Math.min(state.width - 4, centerTx + 600); tx++) {
       const sy = state.surfaceY[tx] ?? state.baseSurfaceY;
       const yStart = Math.max(4, sy + minDepth);
       const yEnd = Math.min(state.height - 3, sy + maxDepth);
       for (let floorTy = yStart; floorTy <= yEnd; floorTy++) {
-        if (state.tiles[floorTy * state.width + tx].rock === "air") continue;
+        if (state.tiles.at(floorTy * state.width + tx).rock === "air") continue;
         if (!isAreaAir(tx - 1, tx + 1, floorTy - 4, floorTy - 1)) continue;
         const depth = floorTy - sy;
         const score = Math.abs(tx - centerTx) + Math.abs(depth - fallbackDepth) * 2;
@@ -1343,13 +1413,13 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     if (!isAreaAir(tx - 1, tx + 1, floorTy - 4, floorTy - 1)) {
       for (let ty = floorTy - 4; ty <= floorTy - 1; ty++) {
         for (let cx = tx - 1; cx <= tx + 1; cx++) {
-          const tile = state.tiles[ty * state.width + cx];
+          const tile = state.tiles.at(ty * state.width + cx);
           tile.rock = "air";
           tile.oreId = undefined;
           tile.water = undefined;
         }
       }
-      if (state.tiles[floorTy * state.width + tx].rock === "air") {
+      if (state.tiles.at(floorTy * state.width + tx).rock === "air") {
         debugOpts.flyMode = true;
         syncDebugPanelUI();
       }
@@ -1361,16 +1431,29 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     const townTx = Math.round((state.furnaceTx + state.anvilTx) / 2);
 
     switch (target) {
+      case "outcrop": {
+        // 押すたびに、右どなりの露頭へ
+        const outcrops = state.genInfo?.outcrops ?? [];
+        if (outcrops.length === 0) {
+          showToast("この世界には露頭がない");
+          break;
+        }
+        const here = state.player.x / BLOCK_PX;
+        const pickTx = outcrops.find((x) => x > here + 6) ?? outcrops[0];
+        teleportPlayerToTile(pickTx, findSafeSurfaceFloorY(pickTx), "露頭");
+        break;
+      }
       case "wetland": {
         const cols: number[] = [];
         for (let tx = 4; tx < state.width - 4; tx++) {
           if (state.biomes[tx] === "wetland") cols.push(tx);
         }
         let pickTx = cols.length > 0 ? cols[Math.floor(cols.length * 0.5)] : 10;
-        // 水没していない足場を優先
+        // 水没しておらず、裂け目などで地面が抜けていない足場を優先
         const dryCols = cols.filter((tx) => {
+          if (!isGroundIntact(tx)) return false;
           const gy = findSurfaceGroundY(tx);
-          return gy > 1 && (state.tiles[(gy - 1) * state.width + tx].water ?? 0) < 0.25;
+          return gy > 1 && (state.tiles.at((gy - 1) * state.width + tx).water ?? 0) < 0.25;
         });
         if (dryCols.length > 0) {
           pickTx = dryCols[Math.floor(dryCols.length * 0.5)];
@@ -1388,7 +1471,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
             const sy = state.surfaceY[tx] ?? state.baseSurfaceY;
             const maxCheckY = Math.min(state.height - 2, sy + 8);
             for (let ty = Math.max(1, sy - 4); ty <= maxCheckY; ty++) {
-              const t = state.tiles[ty * state.width + tx];
+              const t = state.tiles.at(ty * state.width + tx);
               if (t.rock === "air" && (t.water ?? 0) >= 0.25) {
                 res.push(tx);
                 break;
@@ -1429,7 +1512,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
         } else {
           for (let tx = state.anvilTx + 1; tx < Math.min(state.width - 5, state.anvilTx + 28); tx++) {
             const sy = state.surfaceY[tx] ?? state.baseSurfaceY;
-            if (state.tiles[sy * state.width + tx].rock === "air") {
+            if (state.tiles.at(sy * state.width + tx).rock === "air") {
               mouthTx = Math.max(2, tx - 1);
               break;
             }
@@ -1445,8 +1528,9 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
           if (state.biomes[tx] === "temperate_forest") cols.push(tx);
         }
         const dryCols = cols.filter((tx) => {
+          if (!isGroundIntact(tx)) return false;
           const gy = findSurfaceGroundY(tx);
-          return gy > 1 && (state.tiles[(gy - 1) * state.width + tx].water ?? 0) < 0.25;
+          return gy > 1 && (state.tiles.at((gy - 1) * state.width + tx).water ?? 0) < 0.25;
         });
         const pool = dryCols.length > 0 ? dryCols : cols;
         const pickTx = pool.length > 0 ? pool[Math.floor(pool.length * 0.5)] : Math.floor(state.width * 0.72);
@@ -1475,7 +1559,9 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       }
 
       case "mid": {
-        if (state.height >= 160) {
+        if (state.height >= 600) {
+          warpToUndergroundBand(260, 360, 310, "中層");
+        } else if (state.height >= 160) {
           warpToUndergroundBand(32, 60, 46, "中層");
         } else {
           const deepWorld = state.height >= 120;
@@ -1485,7 +1571,9 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       }
 
       case "deep": {
-        if (state.height >= 160) {
+        if (state.height >= 600) {
+          warpToUndergroundBand(560, 820, 700, "深層");
+        } else if (state.height >= 160) {
           warpToUndergroundBand(68, 108, 86, "深層");
         } else {
           const deepWorld = state.height >= 120;
@@ -1560,8 +1648,17 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     let stoneCount = 0;
     let oreCount = 0;
     let coalCount = 0;
-    for (let i = 0; i < tiles.length; i++) {
-      const t = tiles[i];
+    // 大の世界は全マスを数えると重いので、主人公のまわりだけを数える
+    const big = state.width > 1000;
+    const px0 = Math.floor(state.player.x / BLOCK_PX);
+    const py0 = Math.floor(state.player.y / BLOCK_PX);
+    const cx0 = big ? Math.max(0, px0 - 160) : 0;
+    const cx1 = big ? Math.min(state.width, px0 + 160) : state.width;
+    const cy0 = big ? Math.max(0, py0 - 84) : 0;
+    const cy1 = big ? Math.min(state.height, py0 + 84) : state.height;
+    for (let ty = cy0; ty < cy1; ty++) for (let tx = cx0; tx < cx1; tx++) {
+      const i = ty * state.width + tx;
+      const t = tiles.at(i);
       if (
         t.rock === "stone" ||
         t.rock === "sedimentary" ||
@@ -1587,7 +1684,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
 
     let cursorInfo = "—";
     if (hoverTx >= 0 && hoverTx < state.width && hoverTy >= 0 && hoverTy < state.height) {
-      const ct = tiles[hoverTy * state.width + hoverTx];
+      const ct = tiles.at(hoverTy * state.width + hoverTx);
       const rockJa = ROCK_BY_ID[ct.rock]?.nameJa ?? ct.rock;
       const oreJa = ct.oreId ? (ORE_BY_ID[ct.oreId]?.nameJa ?? ct.oreId) : "なし";
       const waterVal = ct.water !== undefined && ct.water >= 0.005 ? ct.water.toFixed(2) : "0";
@@ -1646,6 +1743,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
           <button type="button" class="dbg-btn" data-dbg-warp="cave">序盤洞窟</button>
           <button type="button" class="dbg-btn" data-dbg-warp="forest">森林</button>
           <button type="button" class="dbg-btn" data-dbg-warp="highland">高台</button>
+          <button type="button" class="dbg-btn" data-dbg-warp="outcrop">露頭</button>
           <button type="button" class="dbg-btn" data-dbg-warp="mid">中層</button>
           <button type="button" class="dbg-btn" data-dbg-warp="deep">深層</button>
         </div>
@@ -1725,7 +1823,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     document.getElementById("btnDbgRegen")!.addEventListener("click", (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       const newSeed = ((Date.now() ^ Math.floor(Math.random() * 0xfffffff)) >>> 0) & 0xfffffff;
-      const newWorld = generateWorld(newSeed);
+      const newWorld = generateWorld(newSeed, state.width, state.height);
       saveWorld(newWorld);
       cleanup();
       startGame(newWorld, { ...debugOpts });
@@ -1928,8 +2026,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   });
   document.getElementById("btnSave")!.addEventListener("click", (e) => {
     (e.currentTarget as HTMLButtonElement).blur();
-    saveWorld(state);
-    showToast("ワールドを保存しました");
+    showToast(saveWorld(state) ? "ワールドを保存しました" : "保存できませんでした（ブラウザの保存容量が足りない可能性があります）");
   });
   document.getElementById("btnTitle")!.addEventListener("click", () => {
     saveWorld(state);
@@ -1948,6 +2045,12 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   canvas.addEventListener("mousemove", (e) => {
     pointerClientX = e.clientX;
     pointerClientY = e.clientY;
+    // 手ぶれで切り替わらないよう、半マスほど動いたら「動かした」とみなす
+    if (Math.hypot(e.clientX - aimMovedFromX, e.clientY - aimMovedFromY) > BLOCK_PX / 2) {
+      aimMoved = true;
+      aimMovedFromX = e.clientX;
+      aimMovedFromY = e.clientY;
+    }
     pointerInside = true;
   });
 
@@ -1972,7 +2075,8 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       return;
     }
 
-    if (!hoverInReach) {
+    // 掘り進みは向きだけを見るので、遠くを指していてもよい
+    if (!hoverInReach && !(e.button === 0 && isDigForward())) {
       showToast("遠くて届きません");
       return;
     }
@@ -1981,6 +2085,10 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       if (e.button === 0) {
         leftMouseDown = true;
         lastHardWarnKey = "";
+        if (!digHintShown && isDigForward()) {
+          digHintShown = true;
+          showToast("押しっぱなしで、指した角度へ掘り進む（[E]を押している間は1マスだけ掘る）", 3600);
+        }
       } else if (e.button === 2) {
         const rock = findFirstStockedBlock();
         if (!rock) {
@@ -2003,6 +2111,15 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
   });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
+  /** 硬すぎて掘れないことを、同じマスにつき一度だけ知らせる */
+  function warnTooHard(tx: number, ty: number): void {
+    const warnKey = `${tx},${ty}`;
+    if (lastHardWarnKey === warnKey) return;
+    lastHardWarnKey = warnKey;
+    const rockDef = ROCK_BY_ID[state.tiles.at(ty * state.width + tx).rock];
+    showToast(`${rockDef.nameJa}は硬すぎる（必要硬さ ${rockDef.requires.hardness ?? 0} / 現在 ${state.player.pickaxe.axes.hardness}）`);
+  }
+
   /** 左クリック長押し中の連続採掘・伐採処理（離す・別タイル移動で即ヒビ消滅） */
   function stepHoldMining(dt: number): void {
     if (chopCooldown > 0) chopCooldown = Math.max(0, chopCooldown - dt);
@@ -2011,11 +2128,8 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       !leftMouseDown ||
       getCurrentHotbarSlot().kind !== "pickaxe" ||
       !pointerInside ||
-      !hoverInReach ||
-      hoverTx < 0 ||
-      hoverTx >= state.width ||
-      hoverTy < 0 ||
-      hoverTy >= state.height
+      (digPlan === null &&
+        (!hoverInReach || hoverTx < 0 || hoverTx >= state.width || hoverTy < 0 || hoverTy >= state.height))
     ) {
       activeMining = null;
       return;
@@ -2023,14 +2137,14 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
 
     const p = state.player;
     const pCx = (p.x + PHYSICS.PLAYER_W / 2) / BLOCK_PX;
-    const dx = hoverTx + 0.5 - pCx;
+    const dx = (digPlan ? aimX : hoverTx + 0.5) - pCx;
     // ダッシュ中・真上真下付近（|dx| < 0.85ブロック）ではキャラ向きを反転させない
     if (p.dashTime <= 0 && Math.abs(dx) >= 0.85) {
       p.facing = dx > 0 ? 1 : -1;
     }
 
     // 1) 木の伐採判定（2倍高の幹〜樹冠下部、個体ごとの scale を考慮）
-    const hitTree = state.trees.find((t) => {
+    const hitTree = hoverInReach && state.trees.find((t) => {
       const treeH = Math.ceil(12 * (t.scale ?? 1));
       return Math.abs(t.tx - hoverTx) <= 1 && hoverTy <= t.ty && hoverTy >= t.ty - treeH;
     });
@@ -2082,8 +2196,33 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       return;
     }
 
-    // 2) ブロック採掘
-    const tile = state.tiles[hoverTy * state.width + hoverTx];
+    // 2) ブロック採掘：掘り進みなら次のマスを自動で選び、1マス掘りなら指しているマスを掘る
+    let mineTx = hoverTx;
+    let mineTy = hoverTy;
+    if (digPlan) {
+      if (digPlan.slideX !== undefined && !debugOpts.flyMode) {
+        const walking = ["KeyA", "KeyD", "ArrowLeft", "ArrowRight"].some((k) => keys.has(k));
+        if (!walking) p.x = slideToward(state, digPlan.slideX, dt);
+      }
+      const cells = digPlan.cells;
+      if (cells.length === 0) {
+        activeMining = null;
+        return;
+      }
+      const canMine = ([x, y]: [number, number]) =>
+        debugOpts.fastMine ||
+        meetsRequirements(p.pickaxe.axes, ROCK_BY_ID[state.tiles.at(y * state.width + x).rock].requires);
+      // 掘りかけのマスを優先し、硬すぎるマスは飛ばす（全部硬ければ最初のマスで知らせる）
+      // マウスを動かしたときは、掘りかけより新しい狙いを優先する
+      const m = aimMoved ? null : activeMining;
+      aimMoved = false;
+      const next = (m && cells.find(([x, y]) => x === m.tx && y === m.ty)) || cells.find(canMine) || cells[0];
+      // 指しているマスだけが硬すぎるときは、まわりを掘り進めながら一度だけ知らせる
+      const aimed = cells.find(([x, y]) => x === hoverTx && y === hoverTy);
+      if (hoverInReach && aimed && !canMine(aimed) && canMine(next)) warnTooHard(hoverTx, hoverTy);
+      [mineTx, mineTy] = next;
+    }
+    const tile = state.tiles.at(mineTy * state.width + mineTx);
     if (tile.rock === "air") {
       activeMining = null;
       return;
@@ -2092,24 +2231,19 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     const rockDef = ROCK_BY_ID[tile.rock];
     if (!debugOpts.fastMine && !meetsRequirements(p.pickaxe.axes, rockDef.requires)) {
       activeMining = null;
-      const warnKey = `${hoverTx},${hoverTy}`;
-      if (lastHardWarnKey !== warnKey) {
-        lastHardWarnKey = warnKey;
-        const reqH = rockDef.requires.hardness ?? 0;
-        showToast(`${rockDef.nameJa}は硬すぎる（必要硬さ ${reqH} / 現在 ${p.pickaxe.axes.hardness}）`);
-      }
+      warnTooHard(mineTx, mineTy);
       return;
     }
 
     // 別タイルにカーソルが移ったら即リセット（前のブロックにヒビは残らない）
-    if (!activeMining || activeMining.tx !== hoverTx || activeMining.ty !== hoverTy) {
+    if (!activeMining || activeMining.tx !== mineTx || activeMining.ty !== mineTy) {
       const targetHardness = tile.oreId
         ? Math.max(rockDef.hardness, ORE_BY_ID[tile.oreId]?.hardness ?? rockDef.hardness)
         : rockDef.hardness;
       const swings = calcMiningSwings(targetHardness, p.pickaxe.axes.hardness);
       activeMining = {
-        tx: hoverTx,
-        ty: hoverTy,
+        tx: mineTx,
+        ty: mineTy,
         elapsed: 0,
         duration: debugOpts.fastMine ? 0.04 : swings * PHYSICS.MINING_SWING_SECONDS,
       };
@@ -2118,8 +2252,8 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     // スイング振り下ろしごとに細かい削り屑パーティクルを3粒発生
     if (p.swingAnim <= 0) {
       p.swingAnim = PHYSICS.SWING_DURATION;
-      const chipX = hoverTx * BLOCK_PX + BLOCK_PX / 2;
-      const chipY = hoverTy * BLOCK_PX + BLOCK_PX / 2;
+      const chipX = mineTx * BLOCK_PX + BLOCK_PX / 2;
+      const chipY = mineTy * BLOCK_PX + BLOCK_PX / 2;
       spawnDebrisParticles(chipX, chipY, getBlockDebrisColors(tile.rock, tile.oreId), 3, {
         spreadX: 10,
         spreadY: 10,
@@ -2137,7 +2271,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
     if (activeMining.elapsed >= activeMining.duration) {
       const doneTx = activeMining.tx;
       const doneTy = activeMining.ty;
-      const preTile = state.tiles[doneTy * state.width + doneTx];
+      const preTile = state.tiles.at(doneTy * state.width + doneTx);
       const preRock = preTile.rock;
       const preOreId = preTile.oreId;
       activeMining = null;
@@ -2294,7 +2428,12 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
         // 連続水シミュレーション（WATER_STEP_INTERVAL ごと）
         waterAcc += PHYSICS.FIXED_DT;
         while (waterAcc >= PHYSICS.WATER_STEP_INTERVAL) {
-          stepWaterSimulation(state, waterParity++);
+          // 主人公のまわり（画面より広い範囲）の水だけを動かす。小の世界は全体が入る
+          const wx = Math.floor(p.x / BLOCK_PX);
+          const wy = Math.floor(p.y / BLOCK_PX);
+          stepWaterSimulation(state, waterParity++, state.width > 1000
+            ? { x0: wx - 160, x1: wx + 160, y0: wy - 100, y1: wy + 100 }
+            : undefined);
           waterAcc -= PHYSICS.WATER_STEP_INTERVAL;
         }
 
@@ -2339,6 +2478,7 @@ function startGame(rawState: WorldState, initialDebug?: Partial<DebugOptions>): 
       afterimages,
       heldItem: getCurrentHotbarSlot(),
       fullbright: debugOpts.fullbright,
+      digCells: digPlan?.cells,
     };
 
     renderWorld(ctx, state, viewW, viewH, camX, camY, hoverTx, hoverTy, crack, hoverInReach, effects);

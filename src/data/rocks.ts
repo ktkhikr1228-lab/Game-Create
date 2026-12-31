@@ -9,7 +9,9 @@ export type RockId =
   | "sedimentary"
   | "hydrothermal"
   | "plutonic"
-  | "hardmode_floor";
+  | "hardmode_floor"
+  | "mud"
+  | "anomalous";
 
 export interface RockDefinition {
   id: RockId;
@@ -32,6 +34,8 @@ export const ROCK_CATALOG: readonly RockDefinition[] = [
   { id: "hydrothermal", nameJa: "熱水母岩", solid: true, requires: { hardness: 15 }, hardness: 15, colors: ["#4C4B5C", "#3A3947"] },
   { id: "plutonic", nameJa: "深成岩", solid: true, requires: { hardness: 40 }, hardness: 40, colors: ["#2E3440", "#222730"] },
   { id: "hardmode_floor", nameJa: "深層の硬床", solid: true, requires: { hardness: 72 }, hardness: 72, colors: ["#1B1726", "#110E1A"] },
+  { id: "mud", nameJa: "泥", solid: true, requires: { hardness: 1 }, hardness: 1, colors: ["#4B4130", "#3A3226"] },
+  { id: "anomalous", nameJa: "異層岩", solid: true, requires: { hardness: 76 }, hardness: 76, colors: ["#1F4A4C", "#163638"] },
 ] as const;
 
 export const ROCK_BY_ID: Record<RockId, RockDefinition> = Object.fromEntries(

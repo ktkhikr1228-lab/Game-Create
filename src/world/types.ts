@@ -1,6 +1,7 @@
 import type { Axes, MetalId } from "../data/metals";
 import type { RockId } from "../data/rocks";
 import type { SurfaceBiomeId, TreeId } from "../data/trees";
+import type { TileStore } from "./tileStore";
 
 /** 1ブロック = 18px、主人公 = 横2×縦3ブロック（docs/design.md §8 確定） */
 export const BLOCK_PX = 18;
@@ -16,6 +17,8 @@ export interface Tile {
   backwall?: BackwallId;
   /** 連続水量（0..1、水がないタイルは undefined） */
   water?: number;
+  /** プレイヤーが置いたブロック（坂にしない） */
+  placed?: boolean;
 }
 
 export interface TreeInstance {
@@ -134,7 +137,7 @@ export interface WorldState {
   /** 列ごとの初期地表Y座標（背景壁・深度ライティング判定の基準） */
   surfaceY: number[];
   biomes: SurfaceBiomeId[];
-  tiles: Tile[]; // index = ty * width + tx
+  tiles: TileStore; // index = ty * width + tx（読み書きは tiles.at(index)）
   trees: TreeInstance[];
   furnaceTx: number;
   anvilTx: number;
@@ -144,7 +147,11 @@ export interface WorldState {
   starterCaveDir?: 1 | -1;
   starterCaveKind?: StarterEntranceKind;
   /** 生成時の特徴（デバッグ・検証用）：バイオーム反転、地域ごとの地形タイプ、裂け目の数、地表から入れる洞窟の口の数、洞窟の密度 */
+  /** この世界を作った生成の版（続きを保存するときも、この版のまま書く） */
+  genVersion?: number;
   genInfo?: {
+    /** 鉱脈の露頭がある列（左から順） */
+    outcrops?: number[];
     /** バイオームの並びと幅（"biome:幅"） */
     biomes: string[];
     terrain: string[];
