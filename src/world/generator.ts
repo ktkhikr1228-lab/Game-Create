@@ -31,6 +31,15 @@ const SHALLOW_ORE_POOL = [
   "cassiterite",
 ] as const;
 
+/** まわりが染みる鉱脈の割合（仮） */
+const VEIN_STAIN_SHARE = 0.25;
+/** 鉱石ごとの、まわりの岩に付く染み */
+const VEIN_STAIN: Record<string, string | undefined> = {
+  native_copper: "copper_stain", malachite: "copper_stain", azurite: "copper_stain",
+  cuprite: "copper_stain", chalcopyrite: "copper_stain",
+  limonite: "iron_stain", siderite: "iron_stain", hematite: "iron_stain", magnetite: "iron_stain", pyrite: "iron_stain",
+};
+
 /** 石帯下部（深さ16〜24）の鉱石プール（石炭を厚めに配分） */
 const MID_UPPER_ORE_POOL = [
   "native_copper",
@@ -335,8 +344,8 @@ export const WORLD_SIZES = {
 export type WorldSizeId = keyof typeof WORLD_SIZES;
 
 /** 生成の結果が変わる直しを入れたら上げる（大の世界のセーブは「シード＋差分」なので、版が違うと復元できない） */
-export const GEN_VERSION = 3;
-/** これより前の版のセーブは復元できない。2＝露頭がないだけで、ほかは同じ */
+export const GEN_VERSION = 4;
+/** これより前の版のセーブは復元できない。2＝露頭も染みもない、3＝露頭だけある。ほかは同じ */
 export const GEN_VERSION_MIN = 2;
 
 /** 縦方向の決まり（地表からの深さ、ブロック単位） */
@@ -2045,6 +2054,42 @@ export function generateWorld(seed: number, width = 320, height = 168, genVersio
       }
       outcrops.push(x0);
       for (let x = x0 - patch; x <= x0 + patch; x++) surfaceForbidden[x] = 1;
+    }
+  }
+
+  // 4f) 地下の銅・鉄の鉱脈の一部だけ、まわりの岩も少し染みる（大の世界だけ）。浅いほど多く、2層目の底でなくなる
+  if (large && genVersion >= 4) {
+    const srng = new SeededRng((seed ^ 0x2c1b3c6d) >>> 0);
+    const seen = new Set<number>();
+    for (let x = 2; x < width - 2; x++) {
+      for (let d = 1; d < D.hydrothermal; d++) {
+        const start = idx(x, surfaceY[x] + d);
+        const oreId = tiles.at(start).oreId;
+        const stain = VEIN_STAIN[oreId ?? ""];
+        if (!stain || seen.has(start)) continue;
+        // つながった鉱石を1つの鉱脈とみなし、染みるかどうかは鉱脈ごとに決める
+        const vein = [start];
+        seen.add(start);
+        for (let i = 0; i < vein.length; i++) {
+          for (const [dx, dy] of DIRS) {
+            const n = vein[i] + dx + dy * width;
+            if (seen.has(n) || tiles.at(n).oreId !== oreId) continue;
+            seen.add(n);
+            vein.push(n);
+          }
+        }
+        if (srng.next() >= VEIN_STAIN_SHARE) continue;
+        const chance = 0.4 * (1 - d / D.hydrothermal);
+        for (const c of vein) {
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (srng.next() >= (dx !== 0 && dy !== 0 ? chance * 0.5 : chance)) continue;
+              const t = tiles.at(c + dx + dy * width);
+              if (t.oreId === undefined && isStoneRock(t.rock)) t.oreId = stain;
+            }
+          }
+        }
+      }
     }
   }
 
